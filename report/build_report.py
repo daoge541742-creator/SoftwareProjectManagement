@@ -1,10 +1,11 @@
 """生成《基于蒙特卡洛模拟的工业数字化管理平台项目工期风险评估研究》最终定稿学术报告（Word + PDF）。
 
 特性：
-1. 严格遵循学校堂下考试答卷封面模板（references/附件2：重庆邮电大学研究生堂下考试答卷_格式(1).doc）及 A4 页边距规范；
+1. 采用规范中文学术报告版式（A4 纸、上下 2.54 cm、左右 3.17 cm，封面信息支持命令行参数传入，源码不硬编码个人学籍信息）；
 2. 全部独立数学公式与行内数学表达式通过 latex2mathml + Office MML2OMML.XSL 转换为原生可编辑 Word OMML（Cambria Math）；
 3. 全部实验数据直接读取 results/tables/ 与 data/tasks.csv，并动态读取当前 Git remote origin 地址与 commit hash。
 """
+import argparse
 import csv
 import json
 import re
@@ -411,38 +412,41 @@ def add_figure(doc: Document, filename: str, caption: str, width_cm: float = 14.
     _set_run_font(r, cn_font="宋体", size_pt=10.5, bold=True)
 
 
-def add_cover_and_toc(doc: Document, git_info: dict):
-    """严格对齐学校堂下考试答卷模板（附件2）构建封面页与自动目录页。"""
+def add_cover_and_toc(
+    doc: Document,
+    git_info: dict,
+    student_name: str = "【待填写：学生姓名】",
+    student_id: str = "【待填写：研究生学号】",
+):
+    """采用简洁学术报告封面风格构建封面页与自动目录页。"""
     p_top = doc.add_paragraph()
     p_top.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_top.paragraph_format.space_before = Pt(42)
-    p_top.paragraph_format.space_after = Pt(18)
-    r_top = p_top.add_run("重庆邮电大学研究生堂下考试答卷")
-    _set_run_font(r_top, cn_font="宋体", size_pt=24.0, bold=True, color=RGBColor(0x00, 0x00, 0x00))
+    p_top.paragraph_format.space_before = Pt(36)
+    r_top = p_top.add_run("研究生《软件工程管理》课程期末研究报告")
+    _set_run_font(r_top, cn_font="黑体", size_pt=16.0, bold=True, color=RGBColor(0x1E, 0x3A, 0x8A))
 
-    p_term = doc.add_paragraph()
-    p_term.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    p_term.paragraph_format.space_before = Pt(4)
-    p_term.paragraph_format.space_after = Pt(26)
-    r_term = p_term.add_run("2026 — 2027 学年第 一 学期")
-    _set_run_font(r_term, cn_font="宋体", size_pt=14.0, bold=True)
+    p_sub = doc.add_paragraph()
+    p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_sub.paragraph_format.space_before = Pt(10)
+    r_sub = p_sub.add_run("（选定题目 1：基于蒙特卡洛模拟的软件项目工期风险评估）")
+    _set_run_font(r_sub, cn_font="宋体", size_pt=12.0, color=RGBColor(0x47, 0x55, 0x69))
 
     p_title = doc.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_before = Pt(8)
-    p_title.paragraph_format.space_after = Pt(28)
+    p_title.paragraph_format.space_before = Pt(54)
+    p_title.paragraph_format.space_after = Pt(54)
     p_title.paragraph_format.line_spacing = 1.4
     r_title = p_title.add_run("基于蒙特卡洛模拟的工业数字化管理平台\n项目工期风险评估研究")
-    _set_run_font(r_title, cn_font="黑体", size_pt=18.0, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
+    _set_run_font(r_title, cn_font="黑体", size_pt=22.0, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
 
     repo_url = git_info["web_url"] or "【待填写：GitHub 仓库 URL】"
     meta_items = [
-        ("考试科目", "软件工程管理（题目一：基于蒙特卡洛模拟的软件项目工期风险评估）"),
-        ("姓    名", "【待填写：学生姓名】"),
-        ("学    号", "【待填写：研究生学号】"),
-        ("年    级", "【待填写：年级】"),
-        ("专    业", "【待填写：专业名称】"),
-        ("代码仓库", f"{repo_url}（Commit: {git_info['commit_short']}，当前为私有仓库，需授权/登录后访问）"),
+        ("课程名称：", "软件工程管理"),
+        ("选题方向：", "题目一 · 基于蒙特卡洛模拟的软件项目工期风险评估"),
+        ("作者姓名：", student_name),
+        ("学    号：", student_id),
+        ("代码地址：", f"{repo_url}（Commit: {git_info['commit_short']}，当前为私有仓库，需授权/登录后访问）"),
+        ("完成日期：", "2026 年 12 月 14 日"),
     ]
     tbl = doc.add_table(rows=len(meta_items), cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -457,36 +461,21 @@ def add_cover_and_toc(doc: Document, git_info: dict):
     )
     for idx, (k, v) in enumerate(meta_items):
         c0, c1 = tbl.rows[idx].cells[0], tbl.rows[idx].cells[1]
-        c0.width = Cm(3.0)
-        c1.width = Cm(11.4)
-        c0.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
-        c1.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
-        _set_cell_margins(c0, 80, 60, 40, 40)
-        _set_cell_margins(c1, 80, 60, 60, 40)
-        c1._tc.get_or_add_tcPr().append(
-            parse_xml(
-                f'<w:tcBorders {nsdecls("w")}>'
-                '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="111827"/>'
-                '</w:tcBorders>'
-            )
-        )
+        c0.width = Cm(3.2)
+        c1.width = Cm(10.8)
+        _set_cell_margins(c0, 60, 60, 60, 60)
+        _set_cell_margins(c1, 60, 60, 60, 60)
         p0 = c0.paragraphs[0]
         p0.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         p0.paragraph_format.space_after = Pt(0)
         r0 = p0.add_run(k)
-        _set_run_font(r0, cn_font="宋体", size_pt=13.5, bold=True)
+        _set_run_font(r0, cn_font="黑体", size_pt=12.0, bold=True)
         p1 = c1.paragraphs[0]
         p1.alignment = WD_ALIGN_PARAGRAPH.LEFT
         p1.paragraph_format.space_after = Pt(0)
         p1.paragraph_format.line_spacing = 1.25
         r1 = p1.add_run(v)
-        _set_run_font(r1, cn_font="宋体", size_pt=11.5 if len(v) > 36 else 13.0)
-
-    p_date = doc.add_paragraph()
-    p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_date.paragraph_format.space_before = Pt(54)
-    r_date = p_date.add_run("2026 年 12 月 14 日")
-    _set_run_font(r_date, cn_font="宋体", size_pt=14.0, bold=True)
+        _set_run_font(r1, cn_font="宋体", size_pt=12.0)
 
     doc.add_page_break()
 
@@ -508,10 +497,14 @@ def add_cover_and_toc(doc: Document, git_info: dict):
     doc.add_page_break()
 
 
-def build_report(data: dict) -> Path:
+def build_report(
+    data: dict,
+    student_name: str = "【待填写：学生姓名】",
+    student_id: str = "【待填写：研究生学号】",
+) -> Path:
     doc = setup_document()
     git_info = data["git"]
-    add_cover_and_toc(doc, git_info)
+    add_cover_and_toc(doc, git_info, student_name=student_name, student_id=student_id)
 
     e1_s = data["e1_summary"]
     e2_s = data["e2_summary"]
@@ -1173,5 +1166,9 @@ def build_report(data: dict) -> Path:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Build Word report.")
+    parser.add_argument("--student-name", default="【待填写：学生姓名】")
+    parser.add_argument("--student-id", default="【待填写：研究生学号】")
+    args = parser.parse_args()
     d = load_data()
-    build_report(d)
+    build_report(d, student_name=args.student_name, student_id=args.student_id)
