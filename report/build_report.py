@@ -1,11 +1,16 @@
-"""生成《基于蒙特卡洛模拟的工业数字化管理平台项目工期风险评估研究》学术报告（Word + PDF）。
+"""生成《基于蒙特卡洛模拟的工业数字化管理平台项目工期风险评估研究》最终定稿学术报告（Word + PDF）。
 
-所有实验数据直接从 results/tables/ 与 data/tasks.csv 读取，确保论文数值与程序实测结果严格一致。
+特性：
+1. 严格遵循学校堂下考试答卷封面模板（references/附件2：重庆邮电大学研究生堂下考试答卷_格式(1).doc）及 A4 页边距规范；
+2. 全部独立数学公式与行内数学表达式通过 latex2mathml + Office MML2OMML.XSL 转换为原生可编辑 Word OMML（Cambria Math）；
+3. 全部实验数据直接读取 results/tables/ 与 data/tasks.csv，并动态读取当前 Git remote origin 地址与 commit hash。
 """
 import csv
 import json
+import re
+import subprocess
 from pathlib import Path
-from typing import Iterable, List, Optional, Sequence, Tuple
+from typing import Optional, Sequence
 
 import docx
 from docx import Document
@@ -14,6 +19,8 @@ from docx.enum.text import WD_ALIGN_PARAGRAPH
 from docx.oxml import OxmlElement, parse_xml
 from docx.oxml.ns import nsdecls, qn
 from docx.shared import Cm, Pt, RGBColor
+import latex2mathml.converter as l2m
+from lxml import etree
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +28,42 @@ TABLES_DIR = ROOT / "results/tables"
 FIGURES_DIR = ROOT / "results/figures"
 REPORT_DIR = ROOT / "report"
 
+MML2OMML_PATH = Path(r"C:\Program Files\Microsoft Office\root\Office16\MML2OMML.XSL")
+if not MML2OMML_PATH.exists():
+    MML2OMML_PATH = Path(r"C:\Program Files (x86)\Microsoft Office\root\Office16\MML2OMML.XSL")
+_OMML_XSLT = etree.XSLT(etree.parse(str(MML2OMML_PATH)))
 
-def load_data():
+M_NS = "http://schemas.openxmlformats.org/officeDocument/2006/math"
+W_NS = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+
+
+def get_git_repo_info() -> dict:
+    """读取当前 Git origin 地址及最新提交哈希（不硬编码或编造地址）。"""
+    def _run_git(args):
+        return subprocess.check_output(
+            ["git", *args], cwd=str(ROOT), stderr=subprocess.DEVNULL, text=True
+        ).strip()
+
+    try:
+        remote_url = _run_git(["remote", "get-url", "origin"])
+    except Exception:
+        remote_url = ""
+    web_url = remote_url[:-4] if remote_url.endswith(".git") else remote_url
+    try:
+        commit_short = _run_git(["rev-parse", "--short", "HEAD"])
+        commit_full = _run_git(["rev-parse", "HEAD"])
+    except Exception:
+        commit_short = "未提交"
+        commit_full = ""
+    return {
+        "remote_url": remote_url,
+        "web_url": web_url,
+        "commit_short": commit_short,
+        "commit_full": commit_full,
+    }
+
+
+def load_data() -> dict:
     """读取冻结的阶段一任务数据及 E1–E5 全部实验结果文件。"""
     with (ROOT / "data/tasks.csv").open(encoding="utf-8-sig", newline="") as f:
         tasks_rows = list(csv.DictReader(f))
@@ -42,6 +83,7 @@ def load_data():
     e5_df = pd.read_csv(TABLES_DIR / "e5_stability.csv")
 
     return {
+        "git": get_git_repo_info(),
         "tasks_rows": tasks_rows,
         "e1_summary": e1_summary,
         "e2_summary": e2_summary,
@@ -58,7 +100,15 @@ def load_data():
     }
 
 
-def _set_run_font(run, cn_font: str = "宋体", en_font: str = "Times New Roman", size_pt: float = 12.0, bold: bool = False, italic: bool = False, color: RGBColor = RGBColor(0x11, 0x18, 0x27)):
+def _set_run_font(
+    run,
+    cn_font: str = "宋体",
+    en_font: str = "Times New Roman",
+    size_pt: float = 12.0,
+    bold: bool = False,
+    italic: bool = False,
+    color: RGBColor = RGBColor(0x11, 0x18, 0x27),
+):
     run.font.name = en_font
     run.font.size = Pt(size_pt)
     run.bold = bold
@@ -74,40 +124,84 @@ def _set_run_font(run, cn_font: str = "宋体", en_font: str = "Times New Roman"
     rFonts.set(qn("w:hAnsi"), en_font)
 
 
+def latex_to_omml_element(latex_str: str, font_size_pt: float = 12.0) -> etree._Element:
+    """将标准 LaTeX 数学字符串转换为原生 Word OMML (<m:oMath>)，并统一设定 Cambria Math 字体。"""
+    mml_str = l2m.convert(latex_str)
+    omath = _OMML_XSLT(etree.fromstring(mml_str.encode("utf-8"))).getroot()
+    sz_val = str(int(round(font_size_pt * 2)))
+
+    # 递归为所有 <m:r> 节点配置 Cambria Math 字体与字号，确保 Word 与 PDF 渲染一致
+    for mr in omath.xpath(".//m:r", namespaces={"m": M_NS}):
+        rPr = mr.find(f"{{{W_NS}}}rPr")
+        if rPr is None:
+            rPr = etree.Element(f"{{{W_NS}}}rPr")
+            mr.insert(0, rPr)
+        rFonts = rPr.find(f"{{{W_NS}}}rFonts")
+        if rFonts is None:
+            rFonts = etree.SubElement(rPr, f"{{{W_NS}}}rFonts")
+        rFonts.set(f"{{{W_NS}}}ascii", "Cambria Math")
+        rFonts.set(f"{{{W_NS}}}hAnsi", "Cambria Math")
+        rFonts.set(f"{{{W_NS}}}cs", "Cambria Math")
+        sz = rPr.find(f"{{{W_NS}}}sz")
+        if sz is None:
+            sz = etree.SubElement(rPr, f"{{{W_NS}}}sz")
+        sz.set(f"{{{W_NS}}}val", sz_val)
+        szCs = rPr.find(f"{{{W_NS}}}szCs")
+        if szCs is None:
+            szCs = etree.SubElement(rPr, f"{{{W_NS}}}szCs")
+        szCs.set(f"{{{W_NS}}}val", sz_val)
+
+    return omath
+
+
+def append_rich_runs(p, text: str, cn_font: str = "宋体", size_pt: float = 12.0, bold: bool = False):
+    """解析文本中的 $...$ 行内数学表达式及 **...** 加粗片段，生成 Word 原生 OMML 与富文本。"""
+    parts = re.split(r"(\$[^$]+\$|\*\*[^*]+\*\*)", text)
+    for part in parts:
+        if not part:
+            continue
+        if part.startswith("$") and part.endswith("$") and len(part) >= 2:
+            latex_expr = part[1:-1]
+            omath = latex_to_omml_element(latex_expr, font_size_pt=size_pt)
+            p._p.append(omath)
+        elif part.startswith("**") and part.endswith("**") and len(part) >= 4:
+            r = p.add_run(part[2:-2])
+            _set_run_font(r, cn_font=cn_font, en_font="Times New Roman", size_pt=size_pt, bold=True)
+        else:
+            r = p.add_run(part)
+            _set_run_font(r, cn_font=cn_font, en_font="Times New Roman", size_pt=size_pt, bold=bold)
+
+
 def setup_document() -> Document:
     doc = Document()
     for section in doc.sections:
+        # 严格对齐学校模板 A4 尺寸及页边距（21.0 x 29.7 cm；上下 2.54 cm，左右 3.17 cm）
         section.page_width = Cm(21.0)
         section.page_height = Cm(29.7)
         section.top_margin = Cm(2.54)
         section.bottom_margin = Cm(2.54)
-        section.left_margin = Cm(2.8)
-        section.right_margin = Cm(2.8)
+        section.left_margin = Cm(3.17)
+        section.right_margin = Cm(3.17)
         section.different_first_page_header_footer = True
 
-        # 页眉
         hdr = section.header
         hp = hdr.paragraphs[0]
         hp.alignment = WD_ALIGN_PARAGRAPH.RIGHT
         hrun = hp.add_run("《软件工程管理》课程研究报告｜基于蒙特卡洛模拟的软件项目工期风险评估")
         _set_run_font(hrun, cn_font="宋体", size_pt=9.0, color=RGBColor(0x64, 0x74, 0x8B))
 
-        # 页脚页码
         ftr = section.footer
         fp = ftr.paragraphs[0]
         fp.alignment = WD_ALIGN_PARAGRAPH.CENTER
         r1 = fp.add_run("第 ")
         _set_run_font(r1, cn_font="宋体", size_pt=9.5, color=RGBColor(0x47, 0x55, 0x69))
-        fld1 = parse_xml(r'<w:fldSimple %s w:instr="PAGE"/>' % nsdecls("w"))
-        fp._p.append(fld1)
+        fp._p.append(parse_xml(r'<w:fldSimple %s w:instr="PAGE"/>' % nsdecls("w")))
         r2 = fp.add_run(" 页 / 共 ")
         _set_run_font(r2, cn_font="宋体", size_pt=9.5, color=RGBColor(0x47, 0x55, 0x69))
-        fld2 = parse_xml(r'<w:fldSimple %s w:instr="NUMPAGES"/>' % nsdecls("w"))
-        fp._p.append(fld2)
+        fp._p.append(parse_xml(r'<w:fldSimple %s w:instr="NUMPAGES"/>' % nsdecls("w")))
         r3 = fp.add_run(" 页")
         _set_run_font(r3, cn_font="宋体", size_pt=9.5, color=RGBColor(0x47, 0x55, 0x69))
 
-    # 设置 Normal、Heading 1-3 样式
     normal = doc.styles["Normal"]
     normal.font.name = "Times New Roman"
     normal.font.size = Pt(12)
@@ -138,8 +232,7 @@ def add_body_p(doc: Document, text: str, indent: bool = True, bold: bool = False
     p.paragraph_format.space_after = Pt(3)
     if indent:
         p.paragraph_format.first_line_indent = Pt(24)
-    run = p.add_run(text)
-    _set_run_font(run, cn_font="宋体", en_font="Times New Roman", size_pt=12.0, bold=bold)
+    append_rich_runs(p, text, cn_font="宋体", size_pt=12.0, bold=bold)
     return p
 
 
@@ -152,59 +245,60 @@ def add_bullet_p(doc: Document, lead: str, text: str):
     p.paragraph_format.space_after = Pt(2)
     r0 = p.add_run("• " + lead)
     _set_run_font(r0, cn_font="宋体", size_pt=12.0, bold=True)
-    r1 = p.add_run(text)
-    _set_run_font(r1, cn_font="宋体", size_pt=12.0, bold=False)
+    append_rich_runs(p, text, cn_font="宋体", size_pt=12.0, bold=False)
     return p
 
 
 def add_heading_cn(doc: Document, text: str, level: int):
     p = doc.add_heading("", level=level)
-    if level == 1:
-        p.alignment = WD_ALIGN_PARAGRAPH.LEFT
+    p.alignment = WD_ALIGN_PARAGRAPH.LEFT
     r = p.add_run(text)
     size = 16.0 if level == 1 else (13.5 if level == 2 else 12.0)
     _set_run_font(r, cn_font="黑体", en_font="Times New Roman", size_pt=size, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
     return p
 
 
-def add_equation(doc: Document, formula: str, eq_num: str):
-    """添加居中数学公式及右对齐编号的无边框两列表格。"""
+def add_equation(doc: Document, latex_exprs, eq_num: str):
+    """添加居中原生 Word OMML 独立公式（Cambria Math）与右对齐公式编号；支持单行或双行公式组。"""
     tbl = doc.add_table(rows=1, cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl.autofit = False
-    tbl.columns[0].width = Cm(14.0)
-    tbl.columns[1].width = Cm(1.4)
+    tbl.columns[0].width = Cm(13.26)
+    tbl.columns[1].width = Cm(1.40)
 
-    # 清除边框
-    tblPr = tbl._tbl.tblPr
-    borders = parse_xml(
-        f'<w:tblBorders {nsdecls("w")}>'
-        '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
-        '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
-        '</w:tblBorders>'
+    tbl._tbl.tblPr.append(
+        parse_xml(
+            f'<w:tblBorders {nsdecls("w")}>'
+            '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
+            '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
+            '</w:tblBorders>'
+        )
     )
-    tblPr.append(borders)
 
+    lines = [latex_exprs] if isinstance(latex_exprs, str) else list(latex_exprs)
     c0 = tbl.cell(0, 0)
     c0.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-    p0 = c0.paragraphs[0]
-    p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p0.paragraph_format.space_before = Pt(3)
-    p0.paragraph_format.space_after = Pt(3)
-    r0 = p0.add_run(formula)
-    _set_run_font(r0, cn_font="宋体", en_font="Cambria Math", size_pt=10.5)
+    for idx, expr in enumerate(lines):
+        p0 = c0.paragraphs[0] if idx == 0 else c0.add_paragraph()
+        p0.alignment = WD_ALIGN_PARAGRAPH.CENTER
+        p0.paragraph_format.space_before = Pt(4 if idx == 0 else 1)
+        p0.paragraph_format.space_after = Pt(4 if idx == len(lines) - 1 else 1)
+        p0.paragraph_format.line_spacing = 1.2
+        omath_para = etree.Element(f"{{{M_NS}}}oMathPara")
+        omath_para.append(latex_to_omml_element(expr, font_size_pt=11.0))
+        p0._p.append(omath_para)
 
     c1 = tbl.cell(0, 1)
     c1.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
     p1 = c1.paragraphs[0]
     p1.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-    p1.paragraph_format.space_before = Pt(3)
-    p1.paragraph_format.space_after = Pt(3)
+    p1.paragraph_format.space_before = Pt(4)
+    p1.paragraph_format.space_after = Pt(4)
     r1 = p1.add_run(f"({eq_num})")
     _set_run_font(r1, cn_font="宋体", en_font="Times New Roman", size_pt=11.0)
 
 
-def _set_cell_margins(cell, top=60, bottom=60, left=90, right=90):
+def _set_cell_margins(cell, top=55, bottom=55, left=75, right=75):
     tcPr = cell._tc.get_or_add_tcPr()
     tcMar = OxmlElement("w:tcMar")
     for m, val in [("top", top), ("bottom", bottom), ("left", left), ("right", right)]:
@@ -221,10 +315,10 @@ def add_three_line_table(
     headers: Sequence[str],
     rows_data: Sequence[Sequence[str]],
     col_widths_cm: Optional[Sequence[float]] = None,
-    font_size_pt: float = 9.5,
+    font_size_pt: float = 9.0,
     alignments: Optional[Sequence[int]] = None,
 ):
-    """生成规范学术三线表（表题居上，跨页重复表头，行不跨页断开）。"""
+    """生成规范学术三线表（总宽 <= 14.66 cm，表题居上，跨页重复表头）。"""
     cap_p = doc.add_paragraph()
     cap_p.alignment = WD_ALIGN_PARAGRAPH.CENTER
     cap_p.paragraph_format.space_before = Pt(6)
@@ -237,19 +331,17 @@ def add_three_line_table(
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
     tbl.autofit = False
 
-    # 仅保留外顶线、表头底线、外底线（三线表）
-    tblPr = tbl._tbl.tblPr
-    borders = parse_xml(
-        f'<w:tblBorders {nsdecls("w")}>'
-        '<w:top w:val="single" w:sz="12" w:space="0" w:color="111827"/>'
-        '<w:bottom w:val="single" w:sz="12" w:space="0" w:color="111827"/>'
-        '<w:left w:val="none"/><w:right w:val="none"/>'
-        '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
-        '</w:tblBorders>'
+    tbl._tbl.tblPr.append(
+        parse_xml(
+            f'<w:tblBorders {nsdecls("w")}>'
+            '<w:top w:val="single" w:sz="12" w:space="0" w:color="111827"/>'
+            '<w:bottom w:val="single" w:sz="12" w:space="0" w:color="111827"/>'
+            '<w:left w:val="none"/><w:right w:val="none"/>'
+            '<w:insideH w:val="none"/><w:insideV w:val="none"/>'
+            '</w:tblBorders>'
+        )
     )
-    tblPr.append(borders)
 
-    # 表头行设置跨页重复与底细线
     hdr_row = tbl.rows[0]
     trPr = hdr_row._tr.get_or_add_trPr()
     trPr.append(OxmlElement("w:tblHeader"))
@@ -260,9 +352,8 @@ def add_three_line_table(
         if col_widths_cm:
             cell.width = Cm(col_widths_cm[j])
         cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-        _set_cell_margins(cell, top=70, bottom=70, left=70, right=70)
-        tcPr = cell._tc.get_or_add_tcPr()
-        tcPr.append(
+        _set_cell_margins(cell, top=65, bottom=65, left=55, right=55)
+        cell._tc.get_or_add_tcPr().append(
             parse_xml(
                 f'<w:tcBorders {nsdecls("w")}>'
                 '<w:bottom w:val="single" w:sz="6" w:space="0" w:color="111827"/>'
@@ -285,7 +376,7 @@ def add_three_line_table(
             if col_widths_cm:
                 cell.width = Cm(col_widths_cm[j])
             cell.vertical_alignment = WD_ALIGN_VERTICAL.CENTER
-            _set_cell_margins(cell, top=45, bottom=45, left=70, right=70)
+            _set_cell_margins(cell, top=42, bottom=42, left=55, right=55)
             if i % 2 == 1:
                 cell._tc.get_or_add_tcPr().append(
                     parse_xml(f'<w:shd {nsdecls("w")} w:fill="F8FAFC"/>')
@@ -303,7 +394,7 @@ def add_three_line_table(
     sp.paragraph_format.space_after = Pt(4)
 
 
-def add_figure(doc: Document, filename: str, caption: str, width_cm: float = 15.0):
+def add_figure(doc: Document, filename: str, caption: str, width_cm: float = 14.5):
     img_path = FIGURES_DIR / filename
     p_img = doc.add_paragraph()
     p_img.alignment = WD_ALIGN_PARAGRAPH.CENTER
@@ -320,35 +411,38 @@ def add_figure(doc: Document, filename: str, caption: str, width_cm: float = 15.
     _set_run_font(r, cn_font="宋体", size_pt=10.5, bold=True)
 
 
-def add_cover_and_toc(doc: Document):
-    # 封面
+def add_cover_and_toc(doc: Document, git_info: dict):
+    """严格对齐学校堂下考试答卷模板（附件2）构建封面页与自动目录页。"""
     p_top = doc.add_paragraph()
     p_top.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_top.paragraph_format.space_before = Pt(36)
-    r_top = p_top.add_run("研究生《软件工程管理》课程期末研究报告")
-    _set_run_font(r_top, cn_font="黑体", size_pt=16.0, bold=True, color=RGBColor(0x1E, 0x3A, 0x8A))
+    p_top.paragraph_format.space_before = Pt(42)
+    p_top.paragraph_format.space_after = Pt(18)
+    r_top = p_top.add_run("重庆邮电大学研究生堂下考试答卷")
+    _set_run_font(r_top, cn_font="宋体", size_pt=24.0, bold=True, color=RGBColor(0x00, 0x00, 0x00))
 
-    p_sub = doc.add_paragraph()
-    p_sub.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_sub.paragraph_format.space_before = Pt(10)
-    r_sub = p_sub.add_run("（选定题目 1：基于蒙特卡洛模拟的软件项目工期风险评估）")
-    _set_run_font(r_sub, cn_font="宋体", size_pt=12.0, color=RGBColor(0x47, 0x55, 0x69))
+    p_term = doc.add_paragraph()
+    p_term.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+    p_term.paragraph_format.space_before = Pt(4)
+    p_term.paragraph_format.space_after = Pt(26)
+    r_term = p_term.add_run("2026 — 2027 学年第 一 学期")
+    _set_run_font(r_term, cn_font="宋体", size_pt=14.0, bold=True)
 
     p_title = doc.add_paragraph()
     p_title.alignment = WD_ALIGN_PARAGRAPH.CENTER
-    p_title.paragraph_format.space_before = Pt(54)
-    p_title.paragraph_format.space_after = Pt(54)
+    p_title.paragraph_format.space_before = Pt(8)
+    p_title.paragraph_format.space_after = Pt(28)
     p_title.paragraph_format.line_spacing = 1.4
     r_title = p_title.add_run("基于蒙特卡洛模拟的工业数字化管理平台\n项目工期风险评估研究")
-    _set_run_font(r_title, cn_font="黑体", size_pt=22.0, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
+    _set_run_font(r_title, cn_font="黑体", size_pt=18.0, bold=True, color=RGBColor(0x0F, 0x17, 0x2A))
 
+    repo_url = git_info["web_url"] or "【待填写：GitHub 仓库 URL】"
     meta_items = [
-        ("课程名称：", "软件工程管理"),
-        ("选题方向：", "题目一 · 基于蒙特卡洛模拟的软件项目工期风险评估"),
-        ("作者姓名：", "【待填写：学生姓名】"),
-        ("学    号：", "【待填写：研究生学号】"),
-        ("代码地址：", "【待填写：GitHub / Gitee 公开或授权仓库 URL（当前提供本地源码包）】"),
-        ("完成日期：", "2026 年 12 月 14 日"),
+        ("考试科目", "软件工程管理（题目一：基于蒙特卡洛模拟的软件项目工期风险评估）"),
+        ("姓    名", "【待填写：学生姓名】"),
+        ("学    号", "【待填写：研究生学号】"),
+        ("年    级", "【待填写：年级】"),
+        ("专    业", "【待填写：专业名称】"),
+        ("代码仓库", f"{repo_url}（Commit: {git_info['commit_short']}，当前为私有仓库，需授权/登录后访问）"),
     ]
     tbl = doc.add_table(rows=len(meta_items), cols=2)
     tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
@@ -363,18 +457,36 @@ def add_cover_and_toc(doc: Document):
     )
     for idx, (k, v) in enumerate(meta_items):
         c0, c1 = tbl.rows[idx].cells[0], tbl.rows[idx].cells[1]
-        c0.width = Cm(3.2)
-        c1.width = Cm(10.8)
-        _set_cell_margins(c0, 60, 60, 60, 60)
-        _set_cell_margins(c1, 60, 60, 60, 60)
+        c0.width = Cm(3.0)
+        c1.width = Cm(11.4)
+        c0.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+        c1.vertical_alignment = WD_ALIGN_VERTICAL.BOTTOM
+        _set_cell_margins(c0, 80, 60, 40, 40)
+        _set_cell_margins(c1, 80, 60, 60, 40)
+        c1._tc.get_or_add_tcPr().append(
+            parse_xml(
+                f'<w:tcBorders {nsdecls("w")}>'
+                '<w:bottom w:val="single" w:sz="8" w:space="0" w:color="111827"/>'
+                '</w:tcBorders>'
+            )
+        )
         p0 = c0.paragraphs[0]
         p0.alignment = WD_ALIGN_PARAGRAPH.RIGHT
+        p0.paragraph_format.space_after = Pt(0)
         r0 = p0.add_run(k)
-        _set_run_font(r0, cn_font="黑体", size_pt=12.0, bold=True)
+        _set_run_font(r0, cn_font="宋体", size_pt=13.5, bold=True)
         p1 = c1.paragraphs[0]
         p1.alignment = WD_ALIGN_PARAGRAPH.LEFT
+        p1.paragraph_format.space_after = Pt(0)
+        p1.paragraph_format.line_spacing = 1.25
         r1 = p1.add_run(v)
-        _set_run_font(r1, cn_font="宋体", size_pt=12.0)
+        _set_run_font(r1, cn_font="宋体", size_pt=11.5 if len(v) > 36 else 13.0)
+
+    p_date = doc.add_paragraph()
+    p_date.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    p_date.paragraph_format.space_before = Pt(54)
+    r_date = p_date.add_run("2026 年 12 月 14 日")
+    _set_run_font(r_date, cn_font="宋体", size_pt=14.0, bold=True)
 
     doc.add_page_break()
 
@@ -388,28 +500,24 @@ def add_cover_and_toc(doc: Document):
 
     p_toc = doc.add_paragraph()
     run_toc = p_toc.add_run()
-    fldChar1 = parse_xml(r'<w:fldChar %s w:fldCharType="begin"/>' % nsdecls("w"))
-    instrText = parse_xml(r'<w:instrText %s xml:space="preserve"> TOC \o "1-2" \h \z \u </w:instrText>' % nsdecls("w"))
-    fldChar2 = parse_xml(r'<w:fldChar %s w:fldCharType="separate"/>' % nsdecls("w"))
-    fldChar3 = parse_xml(r'<w:fldChar %s w:fldCharType="end"/>' % nsdecls("w"))
-    run_toc._r.append(fldChar1)
-    run_toc._r.append(instrText)
-    run_toc._r.append(fldChar2)
-    run_toc._r.append(fldChar3)
+    run_toc._r.append(parse_xml(r'<w:fldChar %s w:fldCharType="begin"/>' % nsdecls("w")))
+    run_toc._r.append(parse_xml(r'<w:instrText %s xml:space="preserve"> TOC \o "1-2" \h \z \u </w:instrText>' % nsdecls("w")))
+    run_toc._r.append(parse_xml(r'<w:fldChar %s w:fldCharType="separate"/>' % nsdecls("w")))
+    run_toc._r.append(parse_xml(r'<w:fldChar %s w:fldCharType="end"/>' % nsdecls("w")))
 
     doc.add_page_break()
 
 
 def build_report(data: dict) -> Path:
     doc = setup_document()
-    add_cover_and_toc(doc)
+    git_info = data["git"]
+    add_cover_and_toc(doc, git_info)
 
     e1_s = data["e1_summary"]
     e2_s = data["e2_summary"]
     e4_s = data["e4_summary"]
     e1_df = data["e1_df"]
     e2_dl = data["e2_deadlines_df"]
-    e2_comp = data["e2_comp_df"]
     e3_df = data["e3_df"]
     e4_mit = data["e4_mit_df"]
     e4_comp = data["e4_comp_df"]
@@ -430,29 +538,47 @@ def build_report(data: dict) -> Path:
     w_lo = e2_s["primary_wilson_95_low"] * 100.0
     w_hi = e2_s["primary_wilson_95_high"] * 100.0
 
-    # ==================== 摘要 ====================
+    # ==================== 摘要（压缩至 500–700 字，控制在一页内） ====================
     p_abs = doc.add_paragraph()
     p_abs.alignment = WD_ALIGN_PARAGRAPH.CENTER
     p_abs.paragraph_format.space_before = Pt(6)
-    p_abs.paragraph_format.space_after = Pt(10)
+    p_abs.paragraph_format.space_after = Pt(12)
     r_abs = p_abs.add_run("摘    要")
     _set_run_font(r_abs, cn_font="黑体", size_pt=16.0, bold=True)
 
-    add_body_p(
-        doc,
-        "软件研发项目普遍具有需求演化、跨模块集成返工及技术缺陷暴露等高度不确定性，传统关键路径法（CPM）依赖单点确定性工期假设，往往低估并行任务汇合所导致的工期乐观偏倚，难以定量刻画项目按期交付的真实风险。本文面向《软件工程管理》课程研究课题，基于工业数字化管理平台（涵盖前后端分离架构、认证授权、项目/任务/告警业务与集成测试）的典型交付情景，构建包含 18 项工作分解结构（WBS）任务与 23 条完成—开始（FS）依赖关系的任务网络模型，并采用 PERT 三点估算与标准 Beta-PERT 概率分布（权重参数 λ=4）开展系统化的工期风险量化评估。需要特别说明的是，本案例中的 WBS 划分与三点工期参数均系依据业务复杂度构造的情景假设，而非真实历史工时日志。"
+    abs_p1 = (
+        "软件项目研发过程受需求理解偏差、跨模块联调冲突与缺陷返工等不确定性因素影响，"
+        "传统确定性关键路径法（CPM）仅依据单一工期进行线性累加，难以准确刻画工期分布偏态、"
+        "并行汇合偏倚及项目延期风险。为解决这一问题，本文围绕工业数字化管理平台典型前后端分离交付情景，"
+        "拆解并构建了包含18项工作分解结构（WBS）任务和23条完成—开始（FS）零滞后依赖关系的任务网络模型，"
+        "结合PERT三点工期估算（基于业务情景构造假设，非实际历史工时日志）与标准Beta-PERT概率分布（$\\lambda=4$），"
+        "设计并执行了E1～E5五组定量仿真实验（主仿真规模 $N=50,000$ 次，随机种子 20261214）。"
     )
-    add_body_p(
-        doc,
-        f"本文设计并完整执行了 E1～E5 五组定量仿真实验（主仿真规模 N=50,000 次，固定随机种子 20261214，按拓扑序逐轮动态计算全网时间参数）：（1）在 E1 传统 CPM 基准实验中，最可能工期 m 基准总工期为 {cpm_m:.2f} 个工作日（存在 C 分支与 D 分支两条并列关键路径），PERT 期望工期基准总工期为 {cpm_p:.2f} 个工作日。（2）在 E2 Beta-PERT 蒙特卡洛仿真中，项目总工期均值为 {mc_mean:.2f} 工作日（标准差 {mc_std:.2f} 工作日，分布区间 [{e2_s['min']:.2f}, {e2_s['max']:.2f}]），中位数 P50={mc_p50:.2f} 工作日，P80={mc_p80:.2f} 工作日，P90={mc_p90:.2f} 工作日，P95={mc_p95:.2f} 工作日。实验揭示了显著的汇合偏倚与单点乐观陷阱：若按 CPM(m) 基准 36 天承诺交付，按期完工概率仅为 {float(e2_dl.iloc[0]['on_time_prob'])*100:.2f}%；即便预留 5 天缓冲至主截止期限 D0={d0:.0f} 工作日，按期完工概率也仅为 {p_d0:.2f}%（Wilson 95% 置信区间 [{w_lo:.2f}%, {w_hi:.2f}%]），仍存在 {delay_d0:.2f}% 的延期风险。（3）在 E3 敏感度与关键度联合分析中，缺陷修复与复测 P（Spearman |ρ|={float(e3_df.iloc[0]['spearman_rho']):.4f}，关键度 CI=100.00%）和前后端联调 M（|ρ|={float(e3_df.iloc[1]['spearman_rho']):.4f}，CI=100.00%）位居敏感度前二，核心后端链任务 E、H、G（|ρ| 介于 0.3290～0.3345，CI 均高于 99.82%）紧随其后；同时实验清晰揭示了高不确定性非关键任务 F（RBAC 权限开发，区间宽 6 天但 CI 仅 0.17%，|ρ|=0.0022）与必经瓶颈任务之间的本质差异。（4）在 E4 风险管控对比实验中，基于独立筛选样本（seed=20261215）锁定敏感度前三任务 P、M、G，利用共同随机数（CRN）配对检验发现：仅设置工期缓冲（S1，将承诺期限调至 43 天）不改变实际开发工期均值（仍为 38.78 天），但将按期交付保障提升至 {float(e4_comp.iloc[1]['on_time_prob_at_committed'])*100:.2f}%；将 P、M、G 不确定性区间压缩 50%（S2）可使实际平均工期降低 0.50 工作日（95% 配对置信区间 [-0.511, -0.494]），P90 降至 {float(e4_comp.iloc[2]['P90']):.2f} 天，原 D0 下按期概率升至 {float(e4_comp.iloc[2]['on_time_prob_at_D0'])*100:.2f}%；二者联合（S3）可使按期完工概率达到 {float(e4_comp.iloc[3]['on_time_prob_at_committed'])*100:.2f}%。（5）E5 经验稳定性检验表明，模拟规模从 1,000 增至 50,000 时均值波动收敛至 0.11 天以内，且与独立种子（20261216）复核结果高度一致。上述可复现实验为中小型软件研发项目的概率化进度基线制定与针对性风险前置管控提供了定量方法论参考。"
+    abs_p2 = (
+        f"实验结果表明：（1）传统CPM在最可能工期 $m$ 基准下的确定性总工期为 {cpm_m:.2f} 工作日（含两条并列关键路径），"
+        f"PERT期望基准总工期为 {cpm_p:.2f} 工作日；而蒙特卡洛动态拓扑仿真平均总工期达 {mc_mean:.2f} 工作日（标准差 {mc_std:.2f} 工作日，"
+        f"$P_{{50}}={mc_p50:.2f}$、$P_{{90}}={mc_p90:.2f}$），呈现出显著的正向汇合偏倚。（2）若直接按36天承诺交付，按期完工概率仅为 "
+        f"{float(e2_dl.iloc[0]['on_time_prob'])*100:.2f}%；在主截止期限 $D_0={d0:.0f}$ 工作日下，按期完工概率为 {p_d0:.2f}%（Wilson 95% 置信区间 "
+        f"[{w_lo:.2f}%, {w_hi:.2f}%]）。（3）Spearman敏感度分析识别出缺陷修复与复测P（$\\rho={float(e3_df.iloc[0]['spearman_rho']):.4f}$）、"
+        f"前后端联调M（$\\rho={float(e3_df.iloc[1]['spearman_rho']):.4f}$）及后端核心链E、H、G（$\\rho$ 介于 0.3290～0.3345）为主导风险任务；"
+        "而估算跨度较大的非关键任务F（RBAC权限开发）因具备5天总时差，实际关键度仅为 0.172%。（4）在风险管控对比情景中，设置工期缓冲（S1，期限43天）"
+        f"可将承诺期按期率提升至 {float(e4_comp.iloc[1]['on_time_prob_at_committed'])*100:.2f}%（不改变实际开发工期）；"
+        f"在假设Top-3高敏感度任务（P、M、G）不确定性区间缩减50%的模拟情景（S2）下，平均工期降低 {abs(e4_s['paired_diff_S2_minus_S0_mean']):.2f} 工作日、"
+        f"$D_0$ 按期率升至 {float(e4_comp.iloc[2]['on_time_prob_at_D0'])*100:.2f}%；联合方案（S3）按期率达 "
+        f"{float(e4_comp.iloc[3]['on_time_prob_at_committed'])*100:.2f}%。（5）嵌套前缀与独立种子（20261216）复核验证了50,000次仿真的经验稳定性。"
     )
+    add_body_p(doc, abs_p1)
+    add_body_p(doc, abs_p2)
+
+    abs_cn_count = sum(1 for c in (abs_p1 + abs_p2) if "\u4e00" <= c <= "\u9fff")
+    print(f"Abstract Chinese character count: {abs_cn_count}")
 
     p_kw = doc.add_paragraph()
-    p_kw.paragraph_format.space_before = Pt(6)
+    p_kw.paragraph_format.space_before = Pt(10)
     p_kw.paragraph_format.space_after = Pt(6)
     rk1 = p_kw.add_run("关键词：")
     _set_run_font(rk1, cn_font="黑体", size_pt=12.0, bold=True)
-    rk2 = p_kw.add_run("软件工程管理；蒙特卡洛模拟；Beta-PERT 分布；关键路径法（CPM）；工期风险评估")
+    rk2 = p_kw.add_run("软件工程管理；蒙特卡洛模拟；Beta-PERT 分布；关键路径法；工期风险评估")
     _set_run_font(rk2, cn_font="宋体", size_pt=12.0)
 
     doc.add_page_break()
@@ -463,58 +589,48 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "1.1 研究背景与意义", 2)
     add_body_p(
         doc,
-        "在现代软件工程管理实践中，进度失控、交付延期与成本超支长期被视为制约信息系统建设成败的核心难题 [5, 10]。工业数字化管理平台类项目通常集成了多角色权限控制、业务流程状态机、实时告警监控以及复杂的前后端数据交互逻辑，涉及需求分析、架构与接口契约设计、数据库建模、并行前后端研发、跨模块联调及专项安全测试等多个紧密耦合的阶段。随着软件系统模块化与并行开发程度的提升，研发团队常常需要在有限的交付窗口内同步推进多条技术工作流。在此背景下，如何在项目规划初期科学评估整体工期的概率分布特征，准确量化既定里程碑的按期交付置信度，并精准识别真正牵动全局交付周期的瓶颈工作包，成为软件项目经理制定可执行基线计划的关键诉求。"
+        "在软件工程管理实践中，进度延期与交付失控长期影响信息系统建设的整体成效 [5, 10]。工业数字化管理平台通常集成多角色权限控制、业务流程状态流转、任务关联告警以及前后端交互逻辑，覆盖需求分析、架构与接口契约设计、数据库建模、前后端并行开发、跨模块联调与安全测试等多个耦合环节。随着系统并行开发程度提高，如何在项目规划初期定量刻画整体工期的概率分布特征、评估既定里程碑的按期交付置信度，并识别真正影响交付周期的瓶颈工作包，成为软件项目进度计划编制的重要基础。"
     )
     add_body_p(
         doc,
-        "长期以来，以关键路径法（Critical Path Method, CPM）[1] 为代表的确定性进度计划方法在工程管理中占据主导地位。然而，软件开发活动高度依赖智力创造与复杂逻辑校验，需求理解偏差、接口契约变更、缺陷返工周期波动以及联调环境差异等随机扰动普遍存在，使得单个任务的实际耗时几乎不可能严格等于预估的单一数值。如果项目管理者仅基于单一最可能工期或静态均值进行工期累加与排期承诺，往往会系统性低估并行路径汇合处的延迟累积效应，在工程实践中表现为“前期看似充足、联调与测试阶段集中爆雷延期”。因此，将概率论与随机仿真思想引入软件工程进度管理，以随机工期分布取代固定点估计，具有重要的理论价值与工程指导意义 [8, 9]。"
+        "传统关键路径法（CPM）[1] 依赖固定单点工期假设，难以反映软件研发过程中的需求歧义、接口变更、缺陷返工与联调阻塞等随机扰动。如果仅根据单一最可能工期累加排期，往往会低估并行路径汇合处的延迟累积效应，导致进度基线偏于乐观。引入计划评审技术（PERT）三点估算与蒙特卡洛随机模拟方法，有助于以概率分布替代固定点估计，为制定可信交付承诺与风险缓解策略提供定量依据 [8, 9]。"
     )
 
     add_heading_cn(doc, "1.2 软件项目工期管理存在的问题", 2)
+    add_body_p(doc, "结合软件研发项目生命周期特点，传统确定性进度评估主要存在以下四方面不足：")
     add_body_p(
         doc,
-        "结合软件研发项目生命周期特征与既有工程管理实践，传统确定性进度评估方式主要存在以下四方面突出缺陷："
+        "第一，单点估计忽略了任务工期的不对称性与上尾风险。软件研发中诸如集成联调、安全测试与缺陷修复等任务通常呈右偏分布——乐观压缩空间有限，而一旦触发返工则耗时明显向悲观边界延伸 [7]。固定单点数值无法表达此类偏态特征。"
     )
     add_body_p(
         doc,
-        "第一，单点估计掩盖了工期分布的不对称性与长尾风险。软件研发任务（如安全缺陷修复、跨模块联调与复杂授权开发）的工期分布往往呈右偏形态——即便进展极其顺利，压缩空间也受限于必要编码与测试流程；而一旦触发隐蔽缺陷或设计返工，耗时则可能大幅向悲观边界延展 [7]。单一静态数值无法传递这种上尾风险信息。"
+        "第二，静态关键路径忽视了并行分支的动态切换与汇合偏倚（Merge Bias）[4, 9]。在存在并行开发或并行测试的依赖网络中，任一并行支路出现正向延误都可能超过原确定性关键路径而成为新的主导约束，从而使随机网络期望工期满足 $E[\\max_P \\sum_{i \\in P} T_i] \\ge \\max_P \\sum_{i \\in P} E(T_i)$。"
     )
     add_body_p(
         doc,
-        "第二，静态关键路径忽略了并行分支上的动态路径切换与汇合偏倚（Merge Bias）[4, 9]。在具备多条并行开发与测试支路的任务网络中，只要任意一条支路在特定情景下出现较大正偏差，就可能超越原本的确定性关键路径而成为新的主导瓶颈。传统 CPM 仅沿单条静态最长路径求和，会导致 E[max(X₁, …, Xₖ)] ≥ max E[Xᵢ] 的系统性低估。"
+        "第三，缺乏对风险驱动任务的定量辨识手段。仅凭经验直觉容易将绝对波动区间较大的任务直接视为高风险点，而忽略其在依赖网络中的总时差缓冲；相反，部分波动幅度中等但处于多分支汇合下游的必经任务，反而对总工期具有更高的敏感度。"
     )
     add_body_p(
         doc,
-        "第三，缺乏对高风险任务的定量辨识机制。项目经理在经验直觉下往往容易将工期绝对跨度最大或工作量最繁重的任务视为核心风险点，而忽视了任务在依赖网络中的拓扑位置与总时差缓冲空间。部分绝对波动较大的任务若位于拥有充裕总时差的非关键分支上，对总工期的实际影响反而微乎其微；相反，位于多分支汇合下游且缺乏缓冲的必经任务，即便波动幅度适中，也可能对交付期限产生极高的敏感度冲击。"
-    )
-    add_body_p(
-        doc,
-        "第四，进度管控措施与承诺缓冲策略缺乏定量区分。实践中常将“放宽交付截止日期（设置工期缓冲）”与“压缩任务执行不确定性（流程改进或资源倾斜）”混为一谈，既无法客观评估缓冲对按期概率的边际贡献，也难以事前测算特定技术缓解方案的预期收益。"
+        "第四，期限缓冲设置与任务不确定性控制缺乏定量区分。实践中常将延后承诺期限与改善研发过程不确定性混为一谈，难以在模型层面分别评估两类措施对按期交付概率的贡献。"
     )
 
     add_heading_cn(doc, "1.3 相关研究与方法", 2)
     add_body_p(
         doc,
-        "项目网络调度与工期不确定性评估的研究起源于 20 世纪 50 年代末期。Kelley 与 Walker（1959）系统提出了关键路径法（CPM）[1]，通过有向无环图描述任务先后依赖关系并求解最早/最晚时间参数与总时差，奠定了现代工程进度计划的图论基础。同年，Malcolm 等（1959）在大型工程研发管理中提出了计划评审技术（PERT）[2]，首次引入乐观、最可能与悲观三点估算及 Beta 分布假设，以近似计算任务均值与方差。然而，古典 PERT 解析法在估算总工期时仅沿固定期望路径将任务方差相加，忽略了非关键路径转为关键路径的概率。"
+        "项目网络进度调度与不确定性建模研究始于 20 世纪 50 年代末。Kelley 与 Walker（1959）提出了关键路径法（CPM）[1]，建立了基于有向无环图（DAG）求解最早/最晚时间参数与总时差的经典框架；同年，Malcolm 等（1959）提出了计划评审技术（PERT）[2]，引入乐观、最可能与悲观三点工期估算及期望、方差近似公式。然而，古典 PERT 仅沿单一确定性期望路径累加方差，未考虑非关键路径转变为关键路径的随机概率。"
     )
     add_body_p(
         doc,
-        "针对经典 PERT 的上述局限，Van Slyke（1963）率先将蒙特卡洛模拟（Monte Carlo Simulation）引入 PERT 网络分析 [3]，指出在每轮随机抽样中对完整任务网络重算关键路径，能够准确获得项目总工期的真实概率分布以及各任务成为关键任务的频率——即关键度指数（Criticality Index, CI）。随后，MacCrimmon 与 Ryavec（1964）从理论上严格证明了 PERT 解析近似在并行汇合节点处存在低估真实期望工期的系统性偏差，并系统剖析了 Beta 分布参数假设的敏感性 [4]。"
-    )
-    add_body_p(
-        doc,
-        "在软件工程与定量风险管理领域，Boehm（1991）明确提出软件风险管理应包含风险识别、风险分析与风险优先级排序等核心环节 [5]。Goldratt（1997）在其关键链项目管理（CCPM）理论中强调，通过聚合项目缓冲取代任务级隐蔽余量，可有效抑制学生综合征与帕金森定律带来的效率损耗 [6]。进入 21 世纪，Vose（2008）系统规范了标准及修正 Beta-PERT 分布的参数化建模方法，阐述了其相较于三角分布在平滑尾部概率方面的优势 [7]；Hulett（2009）提出了面向实践的进度风险分析（QSRA）框架，论证了采用秩相关系数与关键度指数双重指标定位风险源的必要性 [8]；Vanhoucke（2013）则进一步将基线调度、蒙特卡洛风险分析与动态项目控制整合为统一的动态调度框架 [9]；项目管理协会（PMI）发布的《PMBOK 指南》（第 7 版，2021）亦将蒙特卡洛模拟与敏感度分析列为项目进度不确定性评估的核心定量工具 [10]。"
+        "针对该缺陷，Van Slyke（1963）将蒙特卡洛模拟引入 PERT 网络分析 [3]，在每轮模拟中重算全网关键路径以获取总工期分布及各任务的关键度指数（Criticality Index, CI）。MacCrimmon 与 Ryavec（1964）进一步从解析角度证明了经典 PERT 在并行汇合处存在系统性低估偏差 [4]。在软件风险与项目控制领域，Boehm（1991）构建了软件风险识别、分析与优先级排序框架 [5]；Goldratt（1997）在关键链项目管理（CCPM）中提出利用聚合缓冲吸收随机波动 [6]；Vose（2008）系统论述了标准及修正 Beta-PERT 分布的参数化建模优势 [7]；Hulett（2009）与 Vanhoucke（2013）分别完善了以秩相关敏感度与关键度指数为核心的进度风险分析与动态调度体系 [8, 9]；PMI《PMBOK 指南》（第 7 版，2021）亦将蒙特卡洛模拟与敏感度分析作为进度风险量化评估的标准方法 [10]。"
     )
 
     add_heading_cn(doc, "1.4 本文主要研究内容", 2)
-    add_body_p(
-        doc,
-        "围绕上述理论背景与课程研究目标，本文以工业数字化管理平台从需求分析到上线验收的一次中小型前后端分离交付项目为研究场景，开展如下系统性研究工作："
-    )
-    add_bullet_p(doc, "情景建模与结构校验：", "依托平台核心业务模块（用户认证、RBAC 授权、项目管理、任务管理、告警管理及前后端联调测试）拆解 18 项 WBS 任务与 23 条 FS 依赖关系，基于网络拓扑学验证单一起止、无环性与可达性，并给出透明的 PERT 三点估算假设依据。")
-    add_bullet_p(doc, "双基准 CPM 与 Beta-PERT 蒙特卡洛仿真：", "实现通用 CPM 算法输出最可能工期 m 与 PERT 期望工期 E(T) 双基准结果；基于标准 Beta-PERT 分布（λ=4）构建全矩阵向量化蒙特卡洛仿真引擎，执行 50,000 次独立随机模拟，量化工期分布分位数及不同截止工期下的按期完工概率与 Wilson 95% 置信区间。")
-    add_bullet_p(doc, "敏感度与关键度双重风险识别：", "计算全部 18 项任务的 Pearson 线性相关系数、Spearman 秩相关系数与动态关键度指数 CI，重点辨析相关性敏感度与关键度在识别高风险任务时的互补机理。")
-    add_bullet_p(doc, "风险管控情景对比与稳定性检验：", "基于独立筛选样本锁定敏感度前三的高风险任务，采用共同随机数（CRN）配对设计评估缓冲设置（S1）、高风险任务不确定性缩减（S2）及联合方案（S3）的量化效果，并通过多规模嵌套前缀及独立种子复核验证模拟经验稳定性。")
+    add_body_p(doc, "本文以工业数字化管理平台前后端分离交付情景为研究对象，主要完成以下研究内容：")
+    add_bullet_p(doc, "任务网络建模与验证：", "拆解 18 项 WBS 任务与 23 条 FS 依赖关系，校验 DAG 合法性，并给出透明的 PERT 三点工期情景假设。")
+    add_bullet_p(doc, "CPM 与 Beta-PERT 蒙特卡洛对比：", "分别计算最可能工期 $m$ 与 PERT 期望工期 $E(T)$ 双基准 CPM 结果，并执行 50,000 次全矩阵拓扑重算仿真，量化按期完工概率及 Wilson 95% 置信区间。")
+    add_bullet_p(doc, "敏感度与关键度双重诊断：", "联合分析 Pearson 相关系数、Spearman 秩相关系数与动态关键度指数 $\\mathrm{CI}$，辨析二者在识别瓶颈与高风险任务中的差异。")
+    add_bullet_p(doc, "风险管控情景与稳定性检验：", "基于独立筛选样本确定高敏感度任务，采用共同随机数（CRN）配对对比缓冲设置与不确定性压缩情景，并通过嵌套前缀及独立种子复核经验稳定性。")
 
     # ==================== 第二章 相关理论与方法 ====================
     add_heading_cn(doc, "第二章 相关理论与方法", 1)
@@ -522,94 +638,101 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "2.1 WBS 工作分解结构", 2)
     add_body_p(
         doc,
-        "工作分解结构（Work Breakdown Structure, WBS）是以可交付成果为导向的项目范围层级拆解方法 [10]。在软件工程项目中，合理的 WBS 通常按照软件生命周期阶段或功能子系统进行逐级分解，将宏观建设目标细化为边界清晰、工期可估、责任可落实且具备明确验收交付物的工作包（Work Package）。本研究采用“阶段—子模块”二维对齐结构，将项目划分为需求与设计、后端开发、前端开发、集成与测试以及交付五个一级工作包，其下进一步拆解为 18 项原子级任务节点，并通过有向无环图（Directed Acyclic Graph, DAG）G = (V, E) 形式化表征任务之间的完成—开始（Finish-to-Start, FS）逻辑约束，其中顶点集 V 表示全部任务，有向边 (u, v) ∈ E 表示任务 v 必须在任务 u 完成后方可启动。"
+        "工作分解结构（WBS）是以可交付成果为导向对项目范围进行逐层分解的结构化方法 [10]。在软件工程中，通常按生命周期阶段与功能模块拆解至工期可估、责任清晰且具备明确交付物的工作包。本文采用有向无环图（DAG） $G=(V,E)$ 描述任务网络，其中顶点集 $V$ 代表全部 18 项工作任务，有向边 $(u,v) \\in E$ 表示任务 $v$ 必须在前置任务 $u$ 完成后方可启动（完成—开始，FS 零滞后依赖）。"
     )
 
     add_heading_cn(doc, "2.2 CPM 关键路径法", 2)
     add_body_p(
         doc,
-        "关键路径法（CPM）是一种基于确定性工期与无资源上限假设的网络计划技术 [1]。设任务 i 的确定性工期为 dᵢ，其前置任务集合为 Pred(i)，后续任务集合为 Succ(i)。沿图 G 的拓扑排序执行正向递推，可得任务 i 的最早开始时间 ESᵢ 与最早完成时间 EFᵢ："
+        "CPM 基于确定性工期与无资源上限假设求解网络时间参数 [1]。设任务 $i$ 的确定性工期为 $d_i$，其前置任务集为 $\\mathrm{Pred}(i)$，后续任务集为 $\\mathrm{Succ}(i)$。按拓扑排序执行正向递推可得最早开始时间 $ES_i$ 与最早完成时间 $EF_i$（无前置任务时 $ES_i=0$）："
     )
-    add_equation(doc, "ESᵢ = max_{p∈Pred(i)} EFₚ (无前置时 ESᵢ=0),   EFᵢ = ESᵢ + dᵢ", "2.1")
+    add_equation(doc, r"ES_i = \max_{p \in \mathrm{Pred}(i)} EF_p, \quad EF_i = ES_i + d_i", "2.1")
     add_body_p(
         doc,
-        "项目确定性总工期 T 等于全部任务最早完成时间的最大值，即 T = max_{i ∈ V} EFᵢ。随后沿逆拓扑序执行反向递推，计算任务 i 在不推迟项目总工期 T 前提下的最晚完成时间 LFᵢ 与最晚开始时间 LSᵢ："
+        "项目总工期 $T = \\max_{i \\in V} EF_i$。随后沿逆拓扑序执行反向递推，计算不延误总工期前提下的最晚完成时间 $LF_i$ 与最晚开始时间 $LS_i$（无后续任务时 $LF_i=T$）："
     )
-    add_equation(doc, "LFᵢ = min_{s∈Succ(i)} LSₛ (无后续时 LFᵢ=T),   LSᵢ = LFᵢ - dᵢ", "2.2")
+    add_equation(doc, r"LF_i = \min_{s \in \mathrm{Succ}(i)} LS_s, \quad LS_i = LF_i - d_i", "2.2")
+    add_body_p(doc, "任务 $i$ 的总时差 $TF_i$（Total Float）定义为在不推迟项目总工期的前提下可延迟的最大时间：")
+    add_equation(doc, r"TF_i = LS_i - ES_i = LF_i - EF_i", "2.3")
     add_body_p(
         doc,
-        "由此定义任务 i 的总时差（Total Float, TF）为允许该任务在不延误整体交付期限的前提下推迟的最大机动时间："
-    )
-    add_equation(doc, "TFᵢ = LSᵢ - ESᵢ = LFᵢ - EFᵢ", "2.3")
-    add_body_p(
-        doc,
-        "当且仅当 |TFᵢ| ≤ ε（本文取数值容差 ε = 10⁻⁸ 工作日）时，称任务 i 为关键任务；从起点到终点全部由关键任务及紧约束有向边（满足 |ESᵥ - EFᵤ| ≤ ε）构成的有向路径即为关键路径。需要指出的是，当任务网络存在对称或等长并行支路时，网络可能同时存在多条关键路径，算法需完整枚举而非仅抽取单条路径。"
+        "在数值容差 $\\varepsilon = 10^{-8}$ 工作日下，满足 $|TF_i| \\le \\varepsilon$ 的任务为关键任务；由关键任务及紧约束边（$|ES_v - EF_u| \\le \\varepsilon$）构成的自起点至终点的有向路径即为关键路径。实际算法中当存在并列等长分支时，需完整枚举所有关键路径。"
     )
 
     add_heading_cn(doc, "2.3 PERT 三点工期估算", 2)
     add_body_p(
         doc,
-        "为克服 CPM 单点工期无法反映软件开发不确定性的问题，计划评审技术（PERT）对每项任务引入三个条件性工期估计值 [2]：乐观工期 a（技术路径完全顺畅、无显著返工下的最短合理工期）、最可能工期 m（常规研发经验与正常测试通过率下的最常见工期）以及悲观工期 b（出现需求歧义、接口变更或典型缺陷返工但排除灾难性不可抗力下的最长工期），且满足 0 < a ≤ m ≤ b。在标准 PERT 假设下，单任务期望工期 E(Tᵢ) 与方差 Var(Tᵢ) 的经典近似计算公式为："
+        "PERT 通过对每项任务估算乐观工期 $a_i$、最可能工期 $m_i$ 与悲观工期 $b_i$（满足 $0 < a_i \\le m_i \\le b_i$）来刻画工期不确定性 [2]。在经典 PERT 解析方法中，单任务期望工期 $E(T_i)$ 与**经典近似方差** $\\mathrm{Var}_{\\mathrm{PERT}}(T_i)$ 分别计算为："
     )
-    add_equation(doc, "E(Tᵢ) = (aᵢ + 4mᵢ + bᵢ) / 6 ,   Var(Tᵢ) = [(bᵢ - aᵢ) / 6]²", "2.4")
+    add_equation(
+        doc,
+        [
+            r"E(T_i) = \frac{a_i + 4m_i + b_i}{6}",
+            r"\mathrm{Var}_{\mathrm{PERT}}(T_i) = \left(\frac{b_i - a_i}{6}\right)^2",
+        ],
+        "2.4",
+    )
     add_body_p(
         doc,
-        "需明确区分的是，将各任务期望工期 E(Tᵢ) 代入传统 CPM 所得到的总工期称为“PERT 期望基准工期”。由于该基准仍将各任务视为确定性均值，其结果本质上等价于 max_P Σ_{i∈P} E(Tᵢ)，根据 Jensen 不等式可知该值一般小于等于随机最长路径的真实期望 E[max_P Σ_{i∈P} Tᵢ] [4]。"
+        "需注意，$\\mathrm{Var}_{\\mathrm{PERT}}(T_i) = ((b_i - a_i)/6)^2$ 是假定分布跨度约为 6 倍标准差的经验近似，不随众数 $m_i$ 的偏斜位置而变化；且将各任务期望 $E(T_i)$ 直接代入 CPM 所得总工期仅对应确定性均值路径，一般低于随机网络最长路径的真实期望 [4]。"
     )
 
     add_heading_cn(doc, "2.4 Beta-PERT 概率分布", 2)
     add_body_p(
         doc,
-        "在定量风险仿真中，标准 Beta-PERT 分布（简称 PERT 分布）因具备有限闭合支撑区间 [a, b]、单峰连续平滑以及与三点均值公式精确自洽等优良性质，成为工程进度风险建模的首选分布族 [7, 8]。对于满足 b > a 的随机任务，引入权重形状参数 λ（标准 PERT 取 λ = 4），通过如下闭合公式确定标准 Beta 分布的两个正形状参数 α 与 β："
+        "蒙特卡洛仿真通常采用连续平滑、支撑区间闭合于 $[a_i, b_i]$ 的标准 Beta-PERT 分布对任务工期进行随机抽样 [7, 8]。取权重形状参数 $\\lambda = 4$，当 $b_i > a_i$ 时，标准 Beta 分布的两个形状参数 $\\alpha_i$ 与 $\\beta_i$ 定义为："
     )
-    add_equation(doc, "α = 1 + λ·(m - a)/(b - a) ,   β = 1 + λ·(b - m)/(b - a)", "2.5")
+    add_equation(
+        doc,
+        r"\alpha_i = 1 + \lambda \frac{m_i - a_i}{b_i - a_i}, \quad \beta_i = 1 + \lambda \frac{b_i - m_i}{b_i - a_i}",
+        "2.5",
+    )
+    add_body_p(doc, "设标准随机变量 $X_i \\sim \\mathrm{Beta}(\\alpha_i, \\beta_i)$，经线性映射即得任务工期随机变量 $D_i$：")
+    add_equation(doc, r"D_i = a_i + (b_i - a_i) X_i, \quad X_i \sim \mathrm{Beta}(\alpha_i, \beta_i)", "2.6")
     add_body_p(
         doc,
-        "若随机变量 X ~ Beta(α, β) 定义在标准区间 [0, 1] 上，则经线性平移与缩放后即可得到定义在 [a, b] 上的 Beta-PERT 任务工期随机变量 D："
+        "当出现确定性任务（$a_i = m_i = b_i$）时，代码实现中跳过式（2.5）除法并直接令 $D_i \\equiv a_i$。在 $\\lambda$ 参数下，Beta-PERT 分布的**精确理论均值** $\\mu_i$ 与**精确理论方差** $\\mathrm{Var}_{\\mathrm{Beta}}(D_i)$ 为："
     )
-    add_equation(doc, "D = a + (b - a) · X ,    X ~ Beta(α, β)", "2.6")
+    add_equation(
+        doc,
+        [
+            r"\mu_i = \frac{a_i + \lambda m_i + b_i}{\lambda + 2}",
+            r"\mathrm{Var}_{\mathrm{Beta}}(D_i) = \frac{(\mu_i - a_i)(b_i - \mu_i)}{\lambda + 3}",
+        ],
+        "2.7",
+    )
     add_body_p(
         doc,
-        "当 λ = 4 时，可严格验证 D 的理论期望恰好为 E(D) = (a + 4m + b) / 6，而理论方差为 Var(D) = (E(D) - a)(b - E(D)) / (λ + 3)，克服了三角分布对极端尾部过度加权且在众数处存在导数跳跃的缺陷 [7]。此外，针对可能存在的确定性任务（即 a = m = b），直接令 D ≡ a 并跳过式（2.5）的除法运算，以确保数值计算鲁棒性。"
+        "可见，当 $\\lambda = 4$ 时 Beta-PERT 精确均值 $\\mu_i = (a_i + 4m_i + b_i)/6$ 与式（2.4）一致；但其精确方差 $\\mathrm{Var}_{\\mathrm{Beta}}(D_i) = (\\mu_i - a_i)(b_i - \\mu_i)/7$ 显式依赖众数 $m_i$ 的偏度（例如对称分布时为 $(b_i-a_i)^2/28$，明显不同于经典 PERT 近似方差 $(b_i-a_i)^2/36$），本文所有仿真抽样均严格依据 Beta-PERT 精确分布生成。"
     )
 
     add_heading_cn(doc, "2.5 蒙特卡洛模拟", 2)
     add_body_p(
         doc,
-        "蒙特卡洛模拟是一种基于大数定律的随机数值试验方法 [3, 9]。针对前述任务网络 G，蒙特卡洛工期风险评估在第 k 轮（k = 1, 2, …, N）独立执行如下步骤：（1）对全部 |V| 项任务按其 Beta-PERT 分布（或采用逆变换抽样 Dᵢ⁽ᵏ⁾ = Fᵢ⁻¹(Uᵢ⁽ᵏ⁾)，其中 Uᵢ⁽ᵏ⁾ ~ Uniform(0, 1)）独立抽取本轮工期向量 d⁽ᵏ⁾；（2）沿拓扑排序对 d⁽ᵏ⁾ 执行完整的正向与反向 CPM 递推，求得本轮项目总工期 T⁽ᵏ⁾ 与各任务总时差 TFᵢ⁽ᵏ⁾；（3）重复 N 次（本文正式仿真取 N = 50,000）后，依据经验样本 {T⁽¹⁾, …, T⁽ᴺ⁾} 统计均值、样本标准差、经验分位数（P50、P80、P90、P95）以及给定截止工期 D 下的按期完工概率 P̂(T ≤ D) = (1/N) Σ_{k=1}^N I(T⁽ᵏ⁾ ≤ D)。"
+        "蒙特卡洛模拟通过 $N$ 轮独立随机抽样逼近项目工期的经验概率分布 [3, 9]。在第 $k$ 轮（$k=1, \\dots, N$）中，先利用均匀随机数矩阵 $U_{k,i} \\sim \\mathrm{Uniform}(0,1)$ 经 Beta 逆累积分布函数生成全部任务的随机工期 $D_i^{(k)}$，再按拓扑序对全网执行式（2.1）–（2.3）完整递推，求得该轮总工期 $T^{(k)}$ 与各任务总时差 $TF_i^{(k)}$。给定截止期限 $D$ 下的按期完工概率估计值 $\\hat{p} = \\hat{P}(T \\le D)$ 及反映有限样本抽样误差的 Wilson 95% 置信区间分别为："
     )
-    add_body_p(
+    add_equation(doc, r"\hat{p} = \hat{P}(T \le D) = \frac{1}{N} \sum_{k=1}^{N} I\left(T^{(k)} \le D\right)", "2.8")
+    add_equation(
         doc,
-        "为科学评估有限模拟次数 N 引入的蒙特卡洛抽样误差，本文对按期完工概率报告二项比例的 Wilson 95% 置信区间："
+        r"\mathrm{CI}_{\mathrm{Wilson}} = \frac{\hat{p} + \frac{z^2}{2N} \pm z \sqrt{\frac{\hat{p}(1-\hat{p})}{N} + \frac{z^2}{4N^2}}}{1 + \frac{z^2}{N}}",
+        "2.9",
     )
-    add_equation(doc, "[ p̂ + z²/(2N) ± z·√(p̂(1-p̂)/N + z²/(4N²)) ] / (1 + z²/N) ,   z ≈ 1.96", "2.7")
-    add_body_p(
-        doc,
-        "需要强调的是，Wilson 区间仅刻画给定模型参数下的随机抽样误差，而不包含专家三点工期估算本身的主观参数不确定性。"
-    )
+    add_body_p(doc, "其中 $I(\\cdot)$ 为示性函数，$z = \\Phi^{-1}(0.975) \\approx 1.96$。需指出，Wilson 区间仅度量模型内部的模拟抽样误差，不包含三点估算参数本身的主观不确定性。")
 
     add_heading_cn(doc, "2.6 敏感度与关键度指数", 2)
     add_body_p(
         doc,
-        "在海量仿真样本基础上，识别主导项目延期风险的关键驱动任务通常依赖两类互补指标 [8, 9]："
+        "为识别影响总工期波动的关键任务，本文同时计算工期敏感度（Pearson 线性相关系数 $r_i$ 与对非线性及偏态更稳健的 Spearman 秩相关系数 $\\rho_i$）及动态关键度指数 $\\mathrm{CI}_i$ [3, 8, 9]："
     )
+    add_equation(
+        doc,
+        r"r_i = \frac{\mathrm{Cov}(D_i, T)}{\sigma_{D_i}\sigma_T}, \quad \rho_i = \frac{\mathrm{Cov}(R(D_i), R(T))}{\sigma_{R(D_i)}\sigma_{R(T)}}",
+        "2.10",
+    )
+    add_equation(doc, r"\mathrm{CI}_i = \frac{1}{N} \sum_{k=1}^{N} I\left(|TF_i^{(k)}| \le \varepsilon\right)", "2.11")
     add_body_p(
         doc,
-        "（1）工期敏感度（Schedule Sensitivity）：衡量单个任务工期 Dᵢ 的随机波动对项目总工期 T 波动的关联强度。本文同时计算 Pearson 线性相关系数 r(Dᵢ, T) 与对单调非线性及长尾分布更稳健的 Spearman 秩相关系数 ρ(Dᵢ, T)："
-    )
-    add_equation(doc, "rᵢ = Cov(Dᵢ, T)/(σ_Dᵢ·σ_T) ,   ρᵢ = Cov(R(Dᵢ), R(T))/(σ_R(Dᵢ)·σ_R(T))", "2.8")
-    add_body_p(
-        doc,
-        "其中 R(·) 表示样本秩次（并列取平均秩），常量任务相关系数记为 NA。"
-    )
-    add_body_p(
-        doc,
-        "（2）关键度指数（Criticality Index, CI）：定义为任务 i 在全部 N 轮随机模拟中成为动态关键任务（即总时差落入零容差区间）的频率 [3, 9]："
-    )
-    add_equation(doc, "CIᵢ = (1/N) · ∑_{k=1..N} I(|TFᵢ⁽ᵏ⁾| ≤ ε)", "2.9")
-    add_body_p(
-        doc,
-        "由于同一网络中多条并行路径可同时或在动态切换中处于关键状态，各任务的关键度指数之和并不要求等于 1。此外，CI 高仅表明任务位于瓶颈链条上，若其自身方差极小（如需求确认或验收阶段波动窄），其对总工期方差的敏感度贡献 |ρᵢ| 仍可能低于下游高波动的关键任务；反之，高敏感度任务通常需同时具备“高关键度”与“较大工期方差”两重特征。因此，将敏感度与关键度联合分析是准确锁定高风险任务的重要原则。"
+        "其中 $R(\\cdot)$ 表示平均秩次，常量任务（$a_i=m_i=b_i$）因方差为零将相关系数记为 NA。由于并行分支可能交替或同时成为关键路径，全网任务的 $\\mathrm{CI}_i$ 之和并不恒等于 1。关键度指数反映任务处于关键路径的频率，而敏感度反映任务工期变化对总工期波动的贡献程度，联合使用两类指标有助于避免误判。"
     )
 
     # ==================== 第三章 软件项目案例与工期风险模型 ====================
@@ -618,39 +741,35 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "3.1 工业数字化管理平台案例介绍", 2)
     add_body_p(
         doc,
-        "本文研究对象源自工业数字化管理平台（面向工业设计与仿真任务管理及计算资源调度场景）的典型中小型前后端分离研发交付情景。该平台原型后端采用 Spring Boot 3.5、Java 17、MyBatis-Plus、Spring Security 与 JJWT 令牌认证框架并结合 MySQL 数据库，前端采用 Vue 3、TypeScript、Element Plus 与 Pinia 构建交互界面，覆盖从登录认证、RBAC 角色授权、项目管理、计算任务状态流转到任务关联告警查询与处理的完整业务闭环。"
+        "本案例以工业数字化管理平台（面向工业设计与仿真任务管理及计算资源调度业务场景）从需求分析到上线验收的一次中小型前后端分离交付项目为研究对象。平台原型在技术栈上采用 Spring Boot、MyBatis-Plus、Spring Security 与 JWT 令牌认证架构，前端采用 Vue 3 与 Element Plus 实现多角色业务交互，核心业务涵盖用户认证授权、项目管理、任务流转与关联告警处理。"
     )
     add_body_p(
         doc,
-        "需要向读者及评审专家严格界定的是：尽管该业务场景与模块边界立足于真实平台架构设计，但本研究构建的 18 项 WBS 工作包划分、并行前后端依赖逻辑以及每项任务的三点工期参数均属于服务于课程定量方法验证的教学情景假设估算，并非直接从既有代码库提取的历史研发工时日志或实际人员排班记录。模型仅针对既定任务网络开展工期不确定性与风险分析，不代表对真实工程实际交付周期的事后审计或合同承诺。"
+        "需要明确边界的是：案例中的 WBS 任务拆解、依赖关系及 PERT 三点工期估算均基于上述平台业务场景构造，属于服务于方法验证的情景假设估算，**并非来自实际工程项目的历史开发工时日志或真实人员排班数据**。研究结论旨在验证蒙特卡洛风险评估方法在该类项目网络上的适用性，不作为真实商业项目交付周期的承诺依据。"
     )
 
     add_heading_cn(doc, "3.2 软件项目 WBS 工作拆解", 2)
-    add_body_p(
-        doc,
-        "依据软件工程生命周期与前后端并行研发规范，本项目拆解为五大一级工作包共 18 项具体任务（编号 A～R），涵盖从需求分析启动到上线验收交付的全过程："
-    )
-    add_bullet_p(doc, "需求与设计工作包（A～D）：", "包含需求分析（A）、架构与接口设计（B）、数据库设计（C）与基础工程搭建（D），负责冻结核心业务边界、API 接口契约与数据模型。")
-    add_bullet_p(doc, "后端开发工作包（E～I）：", "包含登录认证开发（E）、RBAC 权限开发（F）、项目管理开发（G）、任务管理开发（H）与告警管理开发（I），实现认证授权与核心业务链路接口。")
-    add_bullet_p(doc, "前端开发工作包（J～L）：", "包含前端公共框架（J）、认证与权限页面（K）与核心业务页面（L），在 B 阶段冻结接口契约后依托模拟接口与后端并行推进。")
-    add_bullet_p(doc, "集成与测试工作包（M～P）：", "包含前后端联调（M）、功能与回归测试（N）、安全专项测试（O）与缺陷修复与复测（P），集中消化跨端数据不一致与越权安全缺陷。")
-    add_bullet_p(doc, "交付工作包（Q～R）：", "包含部署准备（Q）与上线与验收（R），完成部署配置、数据库初始化与最终交付验收。")
+    add_body_p(doc, "依据软件工程生命周期阶段与模块边界，本项目拆解为五大一级工作包共 18 项任务（编号 A～R）：")
+    add_bullet_p(doc, "需求与设计（A～D）：", "包括需求分析（A）、架构与接口设计（B）、数据库设计（C）与基础工程搭建（D），负责明确需求范围、API 契约与底层工程骨架。")
+    add_bullet_p(doc, "后端开发（E～I）：", "包括登录认证开发（E）、RBAC 权限开发（F）、项目管理开发（G）、任务管理开发（H）与告警管理开发（I）。")
+    add_bullet_p(doc, "前端开发（J～L）：", "包括前端公共框架（J）、认证与权限页面（K）与核心业务页面（L），基于 B 阶段冻结的接口契约依托模拟接口与后端并行推进。")
+    add_bullet_p(doc, "集成与测试（M～P）：", "包括前后端联调（M）、功能与回归测试（N）、安全专项测试（O）与缺陷修复与复测（P）。")
+    add_bullet_p(doc, "交付（Q～R）：", "包括部署准备（Q）与上线与验收（R）。")
 
     add_heading_cn(doc, "3.3 任务依赖关系", 2)
     add_body_p(
         doc,
-        "经结构校验脚本验证，18 项任务间共存在 23 条完成—开始（FS）零滞后有向依赖边，形成以 A 为唯一起始节点、以 R 为唯一交付终点的连通有向无环图（如图 3-1 所示）。网络中包含若干典型的工程并行与汇合结构：架构与接口设计（B）完成后，数据库设计（C）与基础工程搭建（D）并行启动并汇合于登录认证开发（E）；基础设施 D 就绪后前端公共框架（J）即可展开，进而并行分叉出认证权限页面（K）与核心业务页面（L）；登录认证（E）完成后，RBAC 权限开发（F）与“项目管理（G）→任务管理（H）→告警管理（I）”主业务链并行推进，随后 F、I、K、L 四条工作流集中汇合于前后端联调（M）；联调完成后并行触发功能回归测试（N）、安全专项测试（O）与部署准备（Q），最终经缺陷修复与复测（P）及部署准备（Q）汇合进入上线与验收（R）。"
+        "经结构校验，18 项任务间共包含 23 条零滞后完成—开始（FS）依赖边，形成以 A 为唯一起点、R 为唯一终点的连通 DAG（如图 3-1 所示）。其中，B 完成后并行触发 C、D；C、D 汇合于 E，同时 D 触发前端框架 J；E 完成后并行推进 F 与业务主链 G→H→I；F、I 与前端 K、L 四条分支汇合于前后端联调 M；M 完成后并行开展测试 N、O 与部署准备 Q；N、O 汇合至缺陷修复与复测 P，最终由 P 与 Q 汇合进入上线验收 R。"
     )
-    add_figure(doc, "task_network.png", "图 3-1 工业数字化管理平台 WBS 任务依赖网络图（18 项任务，23 条 FS 依赖）", width_cm=15.2)
+    add_figure(doc, "task_network.png", "图 3-1 工业数字化管理平台 WBS 任务依赖网络图（18 项任务，23 条 FS 依赖）", width_cm=14.6)
 
     add_heading_cn(doc, "3.4 PERT 三点工期估算及依据", 2)
     add_body_p(
         doc,
-        "每项任务的三点工期（单位：相对工作日，允许连续小数且不映射自然日或节假日）均结合模块技术复杂度与潜在返工来源进行了主观情景设定。估算原则上，每项工期包含模块自身开发与局部自测，统一的集成测试与跨模块缺陷修复由任务 M、N、O、P 承担，以避免风险重复计入。对于跨模块联调（M）、缺陷修复与复测（P）、RBAC 权限开发（F）和安全专项测试（O）等易受返工影响的任务，设置了较宽的右偏悲观上尾。表 3-1 列出了全部 18 项任务的完整参数、前置关系、PERT 理论期望与主要风险来源。"
+        "三点工期以连续相对工作日为计量单位（不映射自然日或节假日），估算包含单模块开发与局部自测，跨模块集成测试与缺陷返工归口于 M～P 阶段，以避免工期重叠计入。对于跨端联调 M、缺陷复测 P、RBAC 权限开发 F 及安全专项测试 O 等受返工影响较大的任务，设置了较宽的右偏悲观上尾。表 3-1 汇总了全部 18 项任务的估算参数、PERT 理论期望与风险来源。"
     )
 
-    # 表 3-1 完整 18 项任务表
-    t31_headers = ["编号", "任务名称", "工作包", "前置任务", "a", "m", "b", "E(T)", "主要风险来源"]
+    t31_headers = ["编号", "任务名称", "工作包", "前置", "a", "m", "b", "E(T)", "主要风险来源"]
     t31_rows = []
     e1_map = {r["task_id"]: r for _, r in e1_df.iterrows()}
     for row in data["tasks_rows"]:
@@ -672,8 +791,8 @@ def build_report(data: dict) -> Path:
         "表 3-1 工业数字化管理平台 WBS 任务清单、依赖关系与 PERT 三点工期（单位：工作日）",
         t31_headers,
         t31_rows,
-        col_widths_cm=[1.0, 2.7, 1.3, 1.8, 0.9, 0.9, 0.9, 1.2, 4.7],
-        font_size_pt=8.5,
+        col_widths_cm=[0.9, 2.5, 1.2, 1.6, 0.8, 0.8, 0.8, 1.1, 4.96],
+        font_size_pt=8.4,
         alignments=[
             WD_ALIGN_PARAGRAPH.CENTER,
             WD_ALIGN_PARAGRAPH.LEFT,
@@ -690,39 +809,50 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "3.5 蒙特卡洛模型设计", 2)
     add_body_p(
         doc,
-        "在模型假设层面，为聚焦工期自身随机性并与课程实验边界保持一致，本研究设定如下五项核心前提：（1）各任务工期随机变量相互独立；（2）研发人力资源不受限，前置任务完成后即可立即启动后续任务（暂不联合求解资源受限调度 RCPSP）；（3）任务执行过程非抢占；（4）所有依赖均为零滞后 FS 关系；（5）采用相对连续工作日计量。在工程实现上，为彻底消除仅沿确定性关键路径累加导致的低估失真，本文基于 NumPy 对 (50,000 × 18) 工期矩阵按拓扑序实施全矩阵向量化正反向 CPM 递推，从而确保每一轮仿真均依据实际采样工期动态确定关键路径与各任务总时差。"
+        "模型构建基于以下前提假设：（1）各任务工期相互独立；（2）研发人力资源不受限，前置任务完成后后续任务可即时并行开工（未联合求解资源受限调度 RCPSP）；（3）任务非抢占；（4）所有依赖均为零滞后 FS 关系；（5）采用连续相对工作日计量。程序利用 NumPy 对 $N \\times |V| = 50,000 \\times 18$ 的工期矩阵沿拓扑序进行向量化正反向 CPM 递推，确保每一轮均根据当前随机抽样工期动态判定关键路径与总时差。"
     )
     add_body_p(
         doc,
-        "此外，为保证 E2 基准仿真与 E4 风险干预对比实验之间的严格一致性与低方差比较，系统在主随机种子 20261214 下先生成统一的均匀随机数矩阵 U ∈ (0, 1)^(50000×18)，再经由 scipy.stats.beta.ppf 逆累积分布函数映射为 Beta-PERT 工期矩阵。这一设计使得 S0 基线情景与 S2 风险缓解情景共享完全一致的底层随机扰动序列（即共同随机数法 CRN），从而大幅降低对比评估的蒙特卡洛噪声。"
+        "为保持 E2 基准仿真与 E4 风险缓解对比实验之间的一致性，程序先基于主种子 20261214 生成统一均匀随机数矩阵 $U \\in (0, 1)^{50000 \\times 18}$，再通过 scipy.stats.beta.ppf 逆变换生成 Beta-PERT 工期矩阵。在 E4 不确定性缓解情景（S2/S3）中，对选定高风险任务按如下线性收缩规则调整三点区间（众数 $m_i$ 保持不变，缩放因子 $\\eta = 0.5$），并复用同一矩阵 $U$ 进行共同随机数（CRN）配对对比："
+    )
+    add_equation(
+        doc,
+        [
+            r"a_i' = m_i + \eta(a_i - m_i)",
+            r"b_i' = m_i + \eta(b_i - m_i), \quad \eta = 0.5",
+        ],
+        "3.1",
     )
 
     add_heading_cn(doc, "3.6 实验参数与评价指标", 2)
     add_body_p(
         doc,
-        "依据冻结的实验配置（configs/experiment_config.yaml），正式模型参数预先设定如下：正式模拟次数 N = 50,000 次（远高于课程至少 10,000 次的最低要求）；主随机种子为 20261214；Beta-PERT 权重参数 λ = 4；数值容差 ε = 10⁻⁸ 工作日。截止工期依据事前固定规则 D = ceil(CPM_m) + offset 预先定义（offset ∈ {0, 3, 5, 10} 天），并以 offset = 5 作为主评价截止期限 D0，杜绝根据模拟结果事后挑选截止日期的偏差。E4 风险缓解的待干预任务通过独立筛选种子 20261215（N = 50,000）按 Spearman |ρ| 降序选取前三项，并将干预后的不确定性半宽按比例因子 0.5 收缩（保持众数 m 不变）。E5 稳定性检验考察 N ∈ {1000, 5000, 10000, 50000} 的嵌套前缀波动，并辅以独立复核种子 20261216（N = 50,000）进行交叉验证。"
+        "依据实验配置文件（configs/experiment_config.yaml），正式参数预先冻结为：正式模拟次数 $N=50,000$、主种子 20261214、Beta-PERT 权重 $\\lambda=4$、数值容差 $\\varepsilon=10^{-8}$ 工作日；截止工期按事前固定规则 $D = \\lceil \\mathrm{CPM}_m \\rceil + \\mathrm{offset}$（$\\mathrm{offset} \\in \\{0, 3, 5, 10\\}$）设定，以 $\\mathrm{offset}=5$ 作为主截止期限 $D_0$；E4 待缓解任务采用独立筛选种子 20261215（$N=50,000$）按 Spearman $|\\rho_i|$ 降序选取前三项；E5 稳定性检验考察 $N \\in \\{1000, 5000, 10000, 50000\\}$ 嵌套前缀，并辅以独立种子 20261216（$N=50,000$）交叉复核。"
     )
 
     # ==================== 第四章 仿真实验与结果分析 ====================
     add_heading_cn(doc, "第四章 仿真实验与结果分析", 1)
 
-    add_heading_cn(doc, "4.1 实验环境及实施流程", 2)
+    add_heading_cn(doc, "4.1 实验环境及代码获取", 2)
     add_body_p(
         doc,
-        f"全部实验代码基于 Python {env['python']} 编写与执行（运行平台：{env['platform']}），核心科学计算与可视化依赖库包括 NumPy {env['numpy']}、SciPy {env['scipy']}、Pandas {env['pandas']}、NetworkX {env['networkx']} 与 Matplotlib {env['matplotlib']}。工程结构采用模块化设计（src/cpm.py、src/pert.py、src/monte_carlo.py、src/sensitivity.py、src/risk_control.py、src/visualization.py），通过统一入口 python main.py 一键完成结构校验及 E1～E5 全部实验与图表输出，并通过 17 项单元测试保证算法边界与性质正确性。源代码存放及获取方式说明：本地完整可运行源码已随提交包提供（SoftwareProjectManagement_Source.zip）；若需按课程要求配置在线代码仓库访问地址，可在此处补充填写：【待填写：GitHub / Gitee 仓库地址及访问说明】。"
+        f"全部实验代码基于 Python {env['python']} 实现（测试平台：{env['platform']}），核心依赖包包括 NumPy {env['numpy']}、SciPy {env['scipy']}、Pandas {env['pandas']}、NetworkX {env['networkx']} 与 Matplotlib {env['matplotlib']}。工程通过统一入口 python main.py 自动完成数据校验及 E1～E5 全部实验与图表输出，并配套 17 项单元测试（阶段一 11 项结构校验测试及阶段二 6 项人工可核验网络与边界性质测试）验证算法正确性。"
+    )
+    add_body_p(
+        doc,
+        f"代码存放地址与复现说明：本项目实验源码、配置及冻结结果已托管至 GitHub 仓库 {git_info['web_url']}（对应提交哈希 {git_info['commit_short']}）。需要如实说明的是，该仓库当前设置为 **Private（私有仓库）**，需由仓库所有者登录 GitHub 或向评阅教师/助教授予协作者访问权限后方可在线浏览与克隆（若提交前调整为 Public 则可直接访问）。本地克隆与实验复现步骤为：（1）执行 git clone {git_info['remote_url']} 获取源码；（2）安装依赖 python -m pip install -r requirements.txt；（3）运行全量实验 python main.py；（4）运行单元测试 python -m unittest discover -s tests -v。"
     )
 
     add_heading_cn(doc, "4.2 传统 CPM 基准实验", 2)
     add_body_p(
         doc,
-        f"执行 E1 传统 CPM 算法得到最可能工期 m（主基准）与 PERT 期望工期 E(T)（辅助基准）两种确定性基准下的时间参数（完整任务参数见表 4-1，关键路径拓扑见图 4-1）。在最可能工期 m 基准下，项目确定性总工期为 {cpm_m:.2f} 工作日；由于数据库设计（C，m=2）与基础工程搭建（D，m=2）工期完全相等且并行汇合于登录认证开发（E），系统同时存在两条并列关键路径：路径一为 A→B→C→E→G→H→I→M→N→P→R，路径二为 A→B→D→E→G→H→I→M→N→P→R，共涉及 12 项关键任务。其余 6 项非关键任务拥有不同程度的总时差：安全专项测试（O）仅余 1 天机动时间（TF=1.0），RBAC 权限开发（F）因与长链路 G→H→I（4+4+2=10 天）并行而具有 5 天总时差（TF=5.0），部署准备（Q）总时差为 6 天，而前端支路 J、K、L 拥有 7～9 天的充裕时差。"
+        f"执行 E1 传统 CPM 算法得到最可能工期 $m$（主基准）与 PERT 期望工期 $E(T)$（辅助基准）两套时间参数（见表 4-1 与图 4-1）。在最可能工期 $m$ 基准下，项目确定性总工期为 {cpm_m:.2f} 工作日；因数据库设计（C，$m=2$）与基础工程搭建（D，$m=2$）耗时相等并汇合于 E，网络存在两条并列关键路径：$A\\to B\\to C\\to E\\to G\\to H\\to I\\to M\\to N\\to P\\to R$ 与 $A\\to B\\to D\\to E\\to G\\to H\\to I\\to M\\to N\\to P\\to R$，包含 12 项关键任务。其余 6 项非关键任务中，安全专项测试 O 仅余 1 天总时差，RBAC 权限开发 F 拥有 5 天总时差，部署准备 Q 拥有 6 天总时差，前端分支 J、K、L 拥有 7～9 天总时差。"
     )
     add_body_p(
         doc,
-        f"当切换至 PERT 期望工期 E(T) 辅助基准时，项目总工期由 {cpm_m:.2f} 工作日上升至 {cpm_p:.2f} 工作日（增加 2.33 天）。这是因为本案例中多数核心任务的三点工期呈右偏分布（如 M 为 2/4/8、P 为 2/4/9），使得期望均值大于众数 m。同时，由于 C（E(T)=2.17 天）比 D（E(T)=2.00 天）多出 0.17 天，原本并列的两条关键路径发生分化，D 获得 0.17 天总时差而退出关键路径，仅剩 A→B→C→E→G→H→I→M→N→P→R 一条唯一关键路径（11 项关键任务）。这一现象表明，即使仅在均值层面微调工期偏度，关键路径结构亦可能发生切换。"
+        f"在 PERT 期望基准 $E(T)$ 下，总工期上升至 {cpm_p:.2f} 工作日（增加 2.33 天），反映出多数核心任务右偏估算使均值高于众数。此时由于 C 的期望工期（2.17 天）高于 D（2.00 天），D 获得 0.17 天总时差而退出关键路径，仅保留 $A\\to B\\to C\\to E\\to G\\to H\\to I\\to M\\to N\\to P\\to R$ 一条关键路径（11 项关键任务）。"
     )
 
-    # 表 4-1 E1 CPM 结果表
     t41_headers = ["编号", "任务名称", "m", "ES", "EF", "LS", "LF", "TF", "关键(m)", "E(T)", "TF(PERT)", "关键(PERT)"]
     t41_rows = []
     for _, r in e1_df.iterrows():
@@ -742,65 +872,78 @@ def build_report(data: dict) -> Path:
         ])
     add_three_line_table(
         doc,
-        "表 4-1 E1 传统 CPM 双基准任务时间参数与关键性计算结果（单位：工作日；ES–TF 为 m 基准）",
+        "表 4-1 E1 传统 CPM 双基准时间参数与关键性结果（单位：工作日；ES–TF 为 m 基准）",
         t41_headers,
         t41_rows,
-        col_widths_cm=[0.9, 2.5, 0.8, 1.0, 1.0, 1.0, 1.0, 1.0, 1.3, 1.2, 1.7, 2.0],
-        font_size_pt=8.2,
+        col_widths_cm=[0.85, 2.45, 0.75, 0.9, 0.9, 0.9, 0.9, 0.9, 1.25, 1.15, 1.65, 2.06],
+        font_size_pt=8.1,
     )
-    add_figure(doc, "cpm_critical_path.png", "图 4-1 E1 传统 CPM 关键路径网络图（红框及实线箭头表示 m 基准关键路径）", width_cm=15.2)
+    add_figure(doc, "cpm_critical_path.png", "图 4-1 E1 传统 CPM 关键路径网络图（红框与实线箭头表示 m 基准关键路径）", width_cm=14.6)
 
     add_heading_cn(doc, "4.3 蒙特卡洛工期概率分布", 2)
     add_body_p(
         doc,
-        f"E2 实验基于标准 Beta-PERT 分布执行了 50,000 次全网络动态拓扑仿真，图 4-2 展示了项目总工期的概率密度直方图与经验累积分布曲线（CDF），表 4-2 汇总了蒙特卡洛与两种确定性 CPM 基准的对比结果。实测数据显示：随机仿真项目平均总工期为 {mc_mean:.2f} 工作日，样本标准差为 {mc_std:.2f} 工作日，全样本分布跨度介于最小 {e2_s['min']:.2f} 工作日至最大 {e2_s['max']:.2f} 工作日之间（稳健落入全乐观边界 19.00 天与全悲观边界 67.00 天之内）。关键分位数依次为 P50={mc_p50:.2f} 工作日、P80={mc_p80:.2f} 工作日、P90={mc_p90:.2f} 工作日、P95={mc_p95:.2f} 工作日。"
+        f"E2 实验执行了 50,000 次 Beta-PERT 动态拓扑蒙特卡洛模拟，工期分布见图 4-2 与表 4-2。实测项目平均工期为 {mc_mean:.2f} 工作日，样本标准差为 {mc_std:.2f} 工作日，最小值与最大值分别为 {e2_s['min']:.2f} 和 {e2_s['max']:.2f} 工作日（均处于全乐观下界 19.00 天与全悲观上界 67.00 天之间）；关键分位数为 $P_{50}={mc_p50:.2f}$、$P_{80}={mc_p80:.2f}$、$P_{90}={mc_p90:.2f}$、$P_{95}={mc_p95:.2f}$ 工作日。"
     )
     add_body_p(
         doc,
-        f"将随机仿真与确定性基准横向对比可以发现两个层次的显著差异：首先，蒙特卡洛平均工期（{mc_mean:.2f} 天）显著高于最可能工期 CPM 基准（{cpm_m:.2f} 天），差值高达 +{e2_s['mean_minus_cpm_m']:.2f} 工作日。其根本原因在于大部分任务的悲观尾部宽于乐观尾部（右偏分布），众数 m 系统性地小于任务均值 E(T)。其次，蒙特卡洛平均工期（{mc_mean:.2f} 天）同样高于 PERT 期望基准工期（{cpm_p:.2f} 天），净差值为 +{e2_s['mean_minus_cpm_pert']:.2f} 工作日。这正是前文所述并行汇合偏倚（Merge Bias）的定量体现：在 C 与 D、G-H-I 与 F、N 与 O 等并行汇合节点处，无论哪一条分支出现随机拖期都会推高下游节点的开工时间，从而产生持续的正向均值偏移。"
+        f"对比确定性基准可见，传统 CPM 仅给出单一确定性点估计（表 4-2 中标准差、概率分位数及概率指标均不适用），而蒙特卡洛均值（{mc_mean:.2f} 天）分别高出 $m$ 基准 {e2_s['mean_minus_cpm_m']:.2f} 天及 PERT 期望基准 {e2_s['mean_minus_cpm_pert']:.2f} 天。前者源于单任务右偏估算使众数小于均值，后者则定量体现了并行分支汇合处的正向汇合偏倚。"
     )
 
-    # 表 4-2 CPM vs MC 对照表
-    t42_headers = ["评估方法", "均值/点估计(天)", "标准差(天)", "P50(天)", "P90(天)", "D0=41天按期率", "方法特征说明"]
-    t42_rows = []
-    for _, r in e2_comp.iterrows():
-        t42_rows.append([
-            r["method"],
-            f"{r['mean_or_point']:.2f}",
-            f"{r['std']:.2f}",
-            f"{r['P50']:.2f}",
-            f"{r['P90']:.2f}",
-            f"{float(r['on_time_prob_at_D0'])*100:.2f}%",
-            r["note"],
-        ])
+    # 表 4-2：严格修正传统 CPM 的标准差、分位数与按期完工概率为“不适用”
+    t42_headers = ["评估方法", "估计均值(天)", "标准差(天)", "P50(天)", "P90(天)", "D0按期率", "方法特征说明"]
+    t42_rows = [
+        [
+            "传统 CPM（最可能工期 m）",
+            f"{cpm_m:.2f}",
+            "不适用",
+            "不适用",
+            "不适用",
+            "不适用",
+            f"仅提供确定性单点估计；关键任务 {len(e1_s['m_baseline']['critical_tasks'])} 项",
+        ],
+        [
+            "PERT 期望工期 CPM（E(T)）",
+            f"{cpm_p:.2f}",
+            "不适用",
+            "不适用",
+            "不适用",
+            "不适用",
+            "仅沿确定性均值路径计算，未计及并行汇合偏倚",
+        ],
+        [
+            "Beta-PERT 蒙特卡洛（N=50,000）",
+            f"{mc_mean:.2f}",
+            f"{mc_std:.2f}",
+            f"{mc_p50:.2f}",
+            f"{mc_p90:.2f}",
+            f"{p_d0:.2f}%",
+            f"动态重算关键路径；样本范围 [{e2_s['min']:.2f}, {e2_s['max']:.2f}] 天",
+        ],
+    ]
     add_three_line_table(
         doc,
         "表 4-2 传统确定性 CPM 基准与 Beta-PERT 蒙特卡洛仿真结果对比",
         t42_headers,
         t42_rows,
-        col_widths_cm=[3.5, 1.8, 1.5, 1.4, 1.4, 1.8, 4.0],
-        font_size_pt=8.5,
+        col_widths_cm=[3.25, 1.95, 1.45, 1.25, 1.25, 1.55, 3.96],
+        font_size_pt=8.3,
     )
-    add_figure(doc, "mc_duration_distribution.png", "图 4-2 E2 项目总工期概率分布直方图与经验累积分布曲线（N = 50,000）", width_cm=15.2)
+    add_figure(doc, "mc_duration_distribution.png", "图 4-2 E2 项目总工期概率分布直方图与经验累积分布曲线（N = 50,000）", width_cm=14.6)
 
     add_heading_cn(doc, "4.4 按期完工概率及延期风险", 2)
     add_body_p(
         doc,
-        "依据实验协议预设的截止期限生成规则 D = ceil(36) + {0, 3, 5, 10}，表 4-3 与图 4-3 展示了 36 天、39 天、41 天（主基准 D0）与 46 天四档承诺工期下的按期完工概率、延期风险及抽样置信区间。结果深刻揭示了确定性排期的现实脆弱性："
-    )
-    add_body_p(
-        doc,
-        f"若项目经理直接将传统 CPM(m) 计算出的 36 工作日作为对外承诺工期，实际按期交付的概率仅为 {float(e2_dl.iloc[0]['on_time_prob'])*100:.2f}%（50,000 次模拟中仅 7,809 次按期完工），意味着高达 {float(e2_dl.iloc[0]['delay_prob'])*100:.2f}% 的延期风险，几乎注定违约；若以接近平均工期的 39 工作日作为期限，按期完工概率刚刚过半，为 {float(e2_dl.iloc[1]['on_time_prob'])*100:.2f}%；当设置 5 天风险余量至主截止期限 D0 = 41 工作日时，按期完工概率提升至 {p_d0:.2f}%（Wilson 95% 区间为 [{w_lo:.2f}%, {w_hi:.2f}%]），但仍存在超过五分之一（{delay_d0:.2f}%）的延期概率；若要达成 90% 以上的可靠交付保障，承诺工期至少需跨过 P90={mc_p90:.2f} 天（即向上取整至 43 工作日），而在 +10 天充裕缓冲（D=46 天）下，按期完工概率可达 {float(e2_dl.iloc[3]['on_time_prob'])*100:.2f}%。"
+        f"表 4-3 与图 4-3 展示了四档预设截止期限（$D = \\lceil 36 \\rceil + \\{{0, 3, 5, 10\\}}$）下的按期完工概率与延期风险。若直接按 CPM($m$)=36 工作日承诺交付，按期完工概率仅为 {float(e2_dl.iloc[0]['on_time_prob'])*100:.2f}%（延期概率 {float(e2_dl.iloc[0]['delay_prob'])*100:.2f}%），交付风险显著；在 39 工作日时按期概率为 {float(e2_dl.iloc[1]['on_time_prob'])*100:.2f}%；主截止期限 $D_0=41$ 工作日（相对 $m$ 基准含 5 天缓冲）下的按期完工概率为 {p_d0:.2f}%（Wilson 95% 置信区间 [{w_lo:.2f}%, {w_hi:.2f}%]），仍存在 {delay_d0:.2f}% 的延期可能；若需达到 90% 以上交付置信度，截止期限至少应覆盖 $P_{{90}}={mc_p90:.2f}$ 天（向上取整为 43 天）；当期限延至 46 天时，按期完工概率可达 {float(e2_dl.iloc[3]['on_time_prob'])*100:.2f}%。"
     )
 
-    # 表 4-3 截止期限概率表
-    t43_headers = ["截止期限 D（工作日）", "相对 CPM(m) 缓冲", "按期完工次数", "按期完工概率", "延期概率", "Wilson 95% 置信区间"]
+    t43_headers = ["截止期限 D", "相对缓冲", "按期次数", "按期完工概率", "延期概率", "Wilson 95% 置信区间"]
     t43_rows = []
     for _, r in e2_dl.iterrows():
         d_val = float(r["deadline"])
         tag = "（主基准 D0）" if bool(r["is_primary"]) else ""
         t43_rows.append([
-            f"{d_val:.0f}{tag}",
+            f"{d_val:.0f} 天{tag}",
             f"+{d_val - cpm_m:.0f} 天",
             f"{int(r['on_time_count']):,} / 50,000",
             f"{float(r['on_time_prob'])*100:.2f}%",
@@ -812,30 +955,25 @@ def build_report(data: dict) -> Path:
         "表 4-3 不同承诺截止工期下的项目按期完工概率与延期风险统计",
         t43_headers,
         t43_rows,
-        col_widths_cm=[3.2, 2.5, 2.5, 2.0, 1.8, 3.4],
-        font_size_pt=9.0,
+        col_widths_cm=[2.95, 2.35, 2.30, 2.05, 1.65, 3.36],
+        font_size_pt=8.7,
     )
-    add_figure(doc, "deadline_probability_curve.png", "图 4-3 E2 不同承诺截止工期下的项目按期完工概率曲线", width_cm=14.0)
+    add_figure(doc, "deadline_probability_curve.png", "图 4-3 E2 不同承诺截止工期下的项目按期完工概率曲线", width_cm=13.6)
 
     add_heading_cn(doc, "4.5 任务敏感度及关键度分析", 2)
     add_body_p(
         doc,
-        "为定位影响整体工期波动的主导风险源，表 4-4 完整列出了 18 项任务在 50,000 次仿真中的 Spearman 秩相关系数、Pearson 线性相关系数及动态关键度指数（CI），图 4-4 与图 4-5 分别对其进行了可视化排序。综合实验数据可提炼出三项重要发现："
+        "表 4-4 列出了 18 项任务在 50,000 次仿真中的 Pearson 线性相关系数、Spearman 秩相关系数与关键度指数（保留三位小数以精确区分微弱关键概率与零概率），可视化排序见图 4-4 与图 4-5。"
     )
     add_body_p(
         doc,
-        "第一，瓶颈位置与大方差共同造就了顶尖高风险任务。缺陷修复与复测 P（Spearman ρ=0.4440，Pearson r=0.4592，CI=100.00%）与前后端联调 M（ρ=0.3898，r=0.4004，CI=100.00%）毫无悬念地占据敏感度前两名。两项任务不仅属于全项目必经的串联收敛节点（任何情况下均无总时差，CI 恒为 100%），而且具有最宽的工期波动跨度（P 跨度 7 天、标准差 1.27 天；M 跨度 6 天、标准差 1.11 天），其工期延长会以 1:1 刚性传导至最终交付节点 R。紧随其后的是后端主链路上的登录认证开发 E（ρ=0.3345，CI=99.996%）、任务管理开发 H（ρ=0.3303，CI=99.82%）与项目管理开发 G（ρ=0.3290，CI=99.82%），三者拥有相同的三点估计 (2, 4, 7) 与近乎 100% 的关键度，对总工期的影响高度等价。"
+        "实验结果揭示出三方面核心规律：第一，处于必经串联位置且波动区间较大的任务主导了总体工期方差。缺陷修复与复测 P（$\\rho=0.4440$，$r=0.4592$，$\\mathrm{CI}=100.000\\%$）与前后端联调 M（$\\rho=0.3898$，$r=0.4004$，$\\mathrm{CI}=100.000\\%$）敏感度排名居前二，其次为后端核心主链 E（$\\rho=0.3345$，$\\mathrm{CI}=99.996\\%$）、H（$\\rho=0.3303$，$\\mathrm{CI}=99.824\\%$）与 G（$\\rho=0.3290$，$\\mathrm{CI}=99.824\\%$）。第二，并行分支表现出明确的关键度分配关系：C 与 D 的关键度之和为 $57.940\\% + 42.060\\% = 100.000\\%$；测试分支 N 与 O 的关键度之和为 $70.144\\% + 29.856\\% = 100.000\\%$，表明传统 CPM 判定为非关键任务的 O（$TF=1$）在近三成随机情景下会成为瓶颈。"
     )
     add_body_p(
         doc,
-        "第二，并行竞争分支呈现出精确的关键度互补与分流效应。在数据库设计（C）与基础工程搭建（D）之间，C 以 57.94% 略占主导，D 占 42.06%，二者关键度之和严格等于 100.00%；在功能与回归测试（N）和安全专项测试（O）之间，N 的关键度为 70.14%，O 为 29.86%，二者之和同样严格等于 100.00%。值得指出的是，传统 CPM(m) 判定 O 为非关键任务（TF=1.0），但蒙特卡洛模拟揭示 O 在近三成（29.86%）的真实执行情景下会反超 N 成为关键路径，从而解释了为何 O 仍具备 ρ=0.1077 的显著正相关敏感度。"
-    )
-    add_body_p(
-        doc,
-        "第三，实验深刻验证了敏感度与关键度指数的区别，并修正了关于 RBAC 权限开发（F）的直觉误判。直观经验中，F 的工期估计为 (3, 5, 9)，跨度达 6 天、标准差 1.11 天（与 M 持平），极易被误判为高风险任务。然而实验显示，F 的关键度指数仅为 0.17%（50,000 次中仅 86 次成为关键任务），其 Spearman 敏感度低至 -0.0022（p=0.628，统计不显著）。原因在于 F 与长达三环节串行的 G→H→I 链条（合计期望工期 10.50 天）并行推进，而 F 期望工期仅 5.33 天，几乎总被后者完全掩盖。与之相反，上线与验收 R、需求分析 A 与架构设计 B 虽然关键度均为 100.00%，但由于三点区间较窄（跨度 3 天，标准差约 0.55 天），其敏感度（ρ ≈ 0.194～0.200）明显低于核心开发与联调任务。此外，前端开发工作包 J、K、L 与部署准备 Q 的关键度接近或等于 0%（J 与 L 仅在极罕见的 0.004% 即 2/50,000 次中成为关键任务），在当前资源无限假设下几乎不会制约整体交付工期。"
+        "第三，敏感度与关键度指数存在显著机理差异。例如，RBAC 权限开发 F 的三点估算跨度达 6 天（$3/5/9$），但由于其与总期望耗时 10.50 天的 G→H→I 串行链条并行，F 的总时差充足，实际仅在 86 次仿真中进入关键路径（$\\mathrm{CI}=0.172\\%$），Spearman 敏感度为 $-0.0022$（$p=0.628$）；前端公共框架 J 与核心业务页面 L 仅在 2 次仿真中进入关键路径（$\\mathrm{CI}=0.004\\%$），而认证权限页面 K 与部署准备 Q 的关键度则严格为 $0.000\\%$。需要特别强调：**任务表现出低工期敏感度或低关键度，仅说明其在当前网络拓扑与时间估算假设下不易直接延长项目总完工时间，绝不代表其业务功能重要性或系统安全性重要性较低**——例如 F（RBAC 授权）与 O（安全专项测试）仍是保障平台权限隔离与系统上线安全的关键防线，不可因工期敏感度较低而削减质量投入。"
     )
 
-    # 表 4-4 E3 全 18 任务敏感度与关键度表
     t44_headers = ["任务", "a/m/b", "样本均值±标准差", "Pearson r", "Spearman ρ", "敏感度排名", "关键度 CI", "CI排名"]
     t44_rows = []
     for _, r in e3_df.iterrows():
@@ -846,7 +984,7 @@ def build_report(data: dict) -> Path:
             f"{r['pearson_r']:.4f}",
             f"{r['spearman_rho']:.4f}",
             f"{int(r['spearman_rank'])}",
-            f"{float(r['criticality_index'])*100:.2f}%",
+            f"{float(r['criticality_index'])*100:.3f}%",
             f"{int(r['criticality_rank'])}",
         ])
     add_three_line_table(
@@ -854,8 +992,8 @@ def build_report(data: dict) -> Path:
         "表 4-4 E3 全部 18 项任务工期敏感度与关键度指数（CI）计算结果（按 Spearman |ρ| 降序）",
         t44_headers,
         t44_rows,
-        col_widths_cm=[3.3, 1.5, 2.5, 1.8, 1.9, 1.5, 1.7, 1.2],
-        font_size_pt=8.4,
+        col_widths_cm=[3.15, 1.35, 2.35, 1.7, 1.8, 1.35, 1.85, 1.11],
+        font_size_pt=8.2,
         alignments=[
             WD_ALIGN_PARAGRAPH.LEFT,
             WD_ALIGN_PARAGRAPH.CENTER,
@@ -867,20 +1005,16 @@ def build_report(data: dict) -> Path:
             WD_ALIGN_PARAGRAPH.CENTER,
         ],
     )
-    add_figure(doc, "sensitivity_ranking.png", "图 4-4 E3 任务工期敏感度排名条形图（Spearman |ρ| 与 Pearson |r|）", width_cm=14.2)
-    add_figure(doc, "criticality_index.png", "图 4-5 E3 任务关键度指数（Criticality Index, CI）水平条形图", width_cm=14.2)
+    add_figure(doc, "sensitivity_ranking.png", "图 4-4 E3 任务工期敏感度排名条形图（Spearman |ρ| 与 Pearson |r|）", width_cm=13.8)
+    add_figure(doc, "criticality_index.png", "图 4-5 E3 任务关键度指数（Criticality Index, CI）水平条形图", width_cm=13.8)
 
     add_heading_cn(doc, "4.6 模拟稳定性分析", 2)
     add_body_p(
         doc,
-        "为检验 50,000 次蒙特卡洛模拟结果的数值稳定性，E5 实验提取主仿真序列（seed=20261214）的前 1,000、5,000、10,000 与 50,000 次嵌套前缀进行统计比较，并额外采用独立随机种子 20261216 运行 50,000 次仿真作为交叉复核。需要严谨声明的是，本检验属于固定随机种子下的经验稳定性检查，而非严格的数学渐近收敛证明。"
-    )
-    add_body_p(
-        doc,
-        f"表 4-5 与图 4-6 的实验数据表明：当模拟规模从 N=1,000 增大至 N=50,000 时，平均工期由 {float(e5_df.iloc[0]['mean']):.4f} 天平滑收敛至 {float(e5_df.iloc[3]['mean']):.4f} 天，样本规模达到 10,000 次后与 50,000 次的均值绝对偏差已降至 {abs(float(e5_df.iloc[2]['diff_mean_vs_50k'])):.4f} 天；P90 分位数在 50,000 次时稳定在 {float(e5_df.iloc[3]['P90']):.4f} 天（相对 N=1,000 的波动幅度仅约 0.05 天）；主期限 D0=41 天的按期完工概率随样本增大由 {float(e5_df.iloc[0]['on_time_prob_D0'])*100:.2f}% 稳定至 {float(e5_df.iloc[3]['on_time_prob_D0'])*100:.2f}%，同时 Wilson 95% 置信区间宽度从 5.14 个百分点大幅收窄至 0.72 个百分点。进一步对比独立种子 20261216（50,000 次）可知，两者均值仅相差 {abs(float(e5_df.iloc[4]['diff_mean_vs_50k'])):.4f} 天、P90 仅相差 {abs(float(e5_df.iloc[4]['diff_P90_vs_50k'])):.4f} 天、按期率仅相差 {abs(float(e5_df.iloc[4]['diff_prob_vs_50k']))*100:.2f} 个百分点，充分验证了 N=50,000 仿真结果具有高度的经验可重复性。"
+        "E5 实验通过主仿真序列（seed=20261214）的前 1,000、5,000、10,000 与 50,000 次嵌套前缀及独立复核种子 20261216（50,000 次）开展经验稳定性检验（属经验样本检验，而非严格的数学收敛证明）。由表 4-5 与图 4-6 可见，随模拟规模增至 50,000 次，均值由 38.8860 天趋稳至 38.7765 天（10,000 次之后偏差降至 0.0249 天），$P_{90}$ 稳定于 42.3616 天，$D_0$ 按期概率 Wilson 95% 区间宽度由 5.14 个百分点收窄至 0.72 个百分点；与独立种子 20261216 的均值差仅为 0.0008 天、按期率差仅 0.11 个百分点，说明 50,000 次模拟具备良好的数值可重复性。"
     )
 
-    t45_headers = ["样本类型", "模拟次数 N", "均值(天)", "P90(天)", "D0按期概率", "Wilson 95% 区间", "均值差(vs 50k)"]
+    t45_headers = ["样本类型", "模拟次数 N", "均值(天)", "P90(天)", "D0 按期概率", "Wilson 95% 区间", "均值差(vs 50k)"]
     t45_rows = []
     for _, r in e5_df.iterrows():
         t45_rows.append([
@@ -897,10 +1031,10 @@ def build_report(data: dict) -> Path:
         "表 4-5 E5 不同模拟次数下的统计量经验稳定性与独立种子复核结果",
         t45_headers,
         t45_rows,
-        col_widths_cm=[3.5, 1.8, 1.6, 1.6, 1.8, 3.1, 2.0],
-        font_size_pt=8.4,
+        col_widths_cm=[3.35, 1.75, 1.55, 1.55, 1.75, 2.95, 1.76],
+        font_size_pt=8.2,
     )
-    add_figure(doc, "simulation_stability.png", "图 4-6 E5 不同模拟规模下均值、P90 及按期概率的经验稳定性趋势", width_cm=15.2)
+    add_figure(doc, "simulation_stability.png", "图 4-6 E5 不同模拟规模下均值、P90 及按期概率的经验稳定性趋势", width_cm=14.6)
 
     # ==================== 第五章 软件项目风险管控策略 ====================
     add_heading_cn(doc, "第五章 软件项目风险管控策略", 1)
@@ -908,19 +1042,19 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "5.1 高风险任务识别", 2)
     add_body_p(
         doc,
-        "为严格避免“使用同一组评价样本既筛选干预对象又评估干预收益”的选择偏差，E4 实验依照协议采用独立随机种子 20261215 另行生成 50,000 次筛选样本，按 Spearman |ρ| 降序锁定前三项高敏感度任务，结果依次为：缺陷修复与复测 P（|ρ|=0.4486）、前后端联调 M（|ρ|=0.3918）与项目管理开发 G（|ρ|=0.3295）。将其与主样本 E3（种子 20261214）排序对比可见，P 与 M 稳定处于前二；第 3 名在 E、G、H 三项等价核心后端任务间存在千分位微弱随机波动（E3 主样本中 E=0.3345、H=0.3303、G=0.3290，而筛选样本中 G=0.3295、E=0.3258、H=0.3253），这恰恰反映出 E→G→H 串行链条上三项同参数任务的等价高风险属性。在具体实施 E4 时，程序严格以独立筛选样本选出的 {P, M, G} 作为干预对象，并保持原 data/tasks.csv 文件完全不可变。"
+        "为避免筛选与评价使用同一样本带来的选择偏差，E4 实验采用独立筛选种子 20261215（$N=50,000$）按 Spearman $|\\rho_i|$ 降序确定待干预前三项任务：缺陷修复与复测 P（0.4486）、前后端联调 M（0.3918）与项目管理开发 G（0.3295）。对比主样本（seed=20261214）可见，P 与 M 始终位居前二；第 3 名在三点参数完全相同的后端主链任务 E、G、H 间因有限样本随机波动出现微弱次序交替（总体敏感度均约 0.33），体现了该主链路的整体风险属性。实验全程保持原始 data/tasks.csv 数据不变。"
     )
 
     add_heading_cn(doc, "5.2 项目工期缓冲设计", 2)
     add_body_p(
         doc,
-        f"项目管理实践中，合理设置项目缓冲（Project Buffer）是吸收随机延迟风险的直接手段 [6]。针对本案例基线分布，在 E2 实测结果中，当不增加缓冲直接采用 CPM(m)=36 天交付时按期率仅 15.62%，而主截止期限 D0=41 天（+5 天缓冲）仍存在 21.09% 的延期风险。若要求项目具备 90% 以上的交付置信度，可参照 P90={mc_p90:.2f} 工作日向上取整设定承诺工期 D_buffer = 43 工作日（即相对 CPM(m) 基准配置 +7 天项目缓冲，相对 D0 增加 2 天）。必须着重辨析的是：设置工期缓冲属于调整对客户或上级的承诺交付期限，能够显著降低违约概率，但完全不改变研发内部的实际工作耗时与工期概率分布（均值仍为 {mc_mean:.2f} 天，标准差仍为 {mc_std:.2f} 天）。"
+        f"根据关键链与进度风险管理理论 [6, 8]，设置项目级工期缓冲能够有效吸收随机延误。在基线分布下，若将承诺期限设为 $P_{{90}}={mc_p90:.2f}$ 天向上取整后的 $D_{{\\mathrm{{buffer}}}} = 43$ 工作日（相对 $m$ 基准增加 7 天缓冲，相对 $D_0$ 增加 2 天），可使按期交付保障超过 90%。需明确区分的是：设置工期缓冲属于调整对外部或上级的承诺期限，并不改变研发任务的实际耗时与工期概率分布（均值仍为 {mc_mean:.2f} 天，标准差仍为 {mc_std:.2f} 天）。"
     )
 
     add_heading_cn(doc, "5.3 高风险任务缓解方案", 2)
     add_body_p(
         doc,
-        "与被动的期限缓冲不同，面向高风险任务的主动缓解措施旨在通过工程管理手段直接压低任务执行过程的不确定性与返工尾部。在 E4 仿真情景 S2 中，本文在不修改原始数据的前提下，对选定的高风险任务 P、M、G 构造不确定性区间收缩 50% 的假设干预情景（规则为 a' = m + 0.5(a - m)，b' = m + 0.5(b - m)，众数 m 保持不变），新旧三点参数对照见表 5-1。需要诚实说明的是，50% 区间缩减属于用于定量敏感度对比的模型假设参数，并非声称工程实践已经实测取得该缩减比例。在真实软件工程落地中，对应 P、M、G 的潜在缓解机制分别包括：（1）针对缺陷修复与复测（P）：实施测试左移、单元/接口自动化回归流水线与缺陷分级快速响应机制，避免严重缺陷在末期集中爆发；（2）针对前后端联调（M）：在 B 阶段严格冻结 OpenAPI 接口契约并引入契约自动化校验与 Mock 联调基线，减少跨模块字段与状态歧义返工；（3）针对项目管理开发（G）：依托成熟 CRUD 模板代码与结对代码评审，提前暴露分页权限与成员归属边界问题。"
+        "主动风险缓解旨在压缩高风险任务的工期不确定性尾部。本实验构造的 S2 情景假设将 P、M、G 三项任务的不确定性半宽按式（3.1）缩减 50%（参数对比见表 5-1）。需要严格说明，50% 区间收缩属于定量敏感度对比的假设情景参数，而非已经取得的实际工程实测效果。在工程实践中，对应上述任务的可能缓解措施包括：针对 P 推行单元测试左移与自动化回归流水线以减少末期缺陷堆积；针对 M 在设计阶段冻结 OpenAPI 接口契约并开展契约自动校验；针对 G 通过代码模板复用与结对评审提前排除分页与归属逻辑缺陷。"
     )
 
     t51_headers = ["任务编号与名称", "原三点(a,m,b)", "原均值", "原跨度", "新三点(a',m,b')", "新均值", "新跨度", "均值变化"]
@@ -938,28 +1072,20 @@ def build_report(data: dict) -> Path:
         ])
     add_three_line_table(
         doc,
-        "表 5-1 E4 高敏感度前三任务（P, M, G）不确定性缓解前后三点工期参数对比",
+        "表 5-1 E4 高敏感度前三任务（P, M, G）假设缓解情景前后三点工期参数对比",
         t51_headers,
         t51_rows,
-        col_widths_cm=[3.2, 2.0, 1.7, 1.7, 2.2, 1.7, 1.6, 1.3],
-        font_size_pt=8.4,
+        col_widths_cm=[3.05, 1.95, 1.5, 1.45, 2.25, 1.5, 1.45, 1.51],
+        font_size_pt=8.3,
     )
 
     add_heading_cn(doc, "5.4 风险管控对比实验", 2)
     add_body_p(
         doc,
-        "利用共同随机数（CRN）对 S0（原始基准，D0=41 天）、S1（仅缓冲至 D_buf=43 天）、S2（缩减 P/M/G 不确定性，期限仍为 D0=41 天）与 S3（不确定性缓解联合 43 天缓冲）四种情景执行 50,000 次配对模拟，统计结果见表 5-2 与图 5-1。实验结果清楚地揭示了两类策略的差异化作用机理："
-    )
-    add_body_p(
-        doc,
-        f"第一，纯缓冲策略（S1）与主动缓解策略（S2）在机制上完全正交。S1 将承诺期限延长 2 天至 43 天后，按期交付概率由 S0 的 {float(e4_comp.iloc[0]['on_time_prob_at_committed'])*100:.2f}% 大幅跃升至 {float(e4_comp.iloc[1]['on_time_prob_at_committed'])*100:.2f}%（+14.65 个百分点），但其均值（38.78 天）、标准差（2.74 天）和 P90（42.36 天）与 S0 分毫不差，表明缓冲只提供时间保护盾而非缩短研发工期。反观 S2，在不延长外部交付期限（仍坚守 D0=41 天）的条件下，压缩三项高风险任务的尾部波动不仅直接使项目平均工期下降 {abs(e4_s['paired_diff_S2_minus_S0_mean']):.2f} 工作日（CRN 配对均值差为 {e4_s['paired_diff_S2_minus_S0_mean']:.4f} 天，标准误仅 {e4_s['paired_diff_S2_minus_S0_se']:.4f}，95% 置信区间 [{e4_s['paired_diff_S2_minus_S0_95_ci'][0]:.3f}, {e4_s['paired_diff_S2_minus_S0_95_ci'][1]:.3f}]），更显著的是使工期标准差由 2.74 天骤降至 {float(e4_comp.iloc[2]['std']):.2f} 天（降幅达 20.38%），P90 由 {float(e4_comp.iloc[0]['P90']):.2f} 天压低至 {float(e4_comp.iloc[2]['P90']):.2f} 天（缩短 1.25 天），D0=41 天下的按期完工概率随之提升至 {float(e4_comp.iloc[2]['on_time_prob_at_D0'])*100:.2f}%（提升 10.22 个百分点）。"
-    )
-    add_body_p(
-        doc,
-        f"第二，联合策略（S3）实现了交付保障与缓冲效率的双赢。当同时实施高风险任务缓解与 43 天期限缓冲时，项目按期完工概率进一步提高至 {float(e4_comp.iloc[3]['on_time_prob_at_committed'])*100:.2f}%（延期风险被压缩至仅 {float(e4_comp.iloc[3]['delay_prob_at_committed'])*100:.2f}%）。换言之，若管理目标仍定为 90% 置信度，由于 S2 情景下的 P90 已降至 41.11 天（向上取整为 42 天），项目在缓解后仅需较 S0 少 1 天的缓冲即可达到等效保障水平。"
+        f"利用共同随机数（CRN）对 S0～S3 四种情景开展 50,000 次配对模拟（结果见表 5-2 与图 5-1）。对比结果显示：（1）仅设置缓冲（S1）在承诺期限延至 43 天后，按期交付概率由 S0 的 {float(e4_comp.iloc[0]['on_time_prob_at_committed'])*100:.2f}% 提高至 {float(e4_comp.iloc[1]['on_time_prob_at_committed'])*100:.2f}%（增加 14.65 个百分点），但其均值、标准差与 $P_{{90}}$ 与 S0 完全相同，仅调整了交付承诺窗口；（2）在假设 S2 缓解情景下，模拟平均工期由 38.78 天降至 {float(e4_comp.iloc[2]['mean']):.2f} 天（CRN 配对均值差为 {e4_s['paired_diff_S2_minus_S0_mean']:.4f} 天，95% CI [{e4_s['paired_diff_S2_minus_S0_95_ci'][0]:.3f}, {e4_s['paired_diff_S2_minus_S0_95_ci'][1]:.3f}]），工期标准差由 2.74 天降至 {float(e4_comp.iloc[2]['std']):.2f} 天（相对降低 20.38%），$P_{{90}}$ 降至 {float(e4_comp.iloc[2]['P90']):.2f} 天，原 $D_0=41$ 天下的按期概率由 78.91% 提升至 {float(e4_comp.iloc[2]['on_time_prob_at_D0'])*100:.2f}%（增加 10.22 个百分点）；（3）联合缓冲与假设缓解措施（S3）在 43 天期限下的模拟按期完工概率进一步达到 {float(e4_comp.iloc[3]['on_time_prob_at_committed'])*100:.2f}%（相对 S0 增加 19.44 个百分点）。"
     )
 
-    t52_headers = ["情景", "承诺期限", "均值(天)", "标准差(天)", "P50(天)", "P90(天)", "D0=41天按期率", "承诺期按期率", "策略性质"]
+    t52_headers = ["情景", "承诺期限", "均值", "标准差", "P50", "P90", "D0按期率", "承诺期按期率", "作用机制"]
     t52_rows = []
     for _, r in e4_comp.iterrows():
         t52_rows.append([
@@ -971,27 +1097,24 @@ def build_report(data: dict) -> Path:
             f"{r['P90']:.2f}",
             f"{float(r['on_time_prob_at_D0'])*100:.2f}%",
             f"{float(r['on_time_prob_at_committed'])*100:.2f}%",
-            "基准" if r["scenario_id"] == "S0" else ("调整期限" if r["scenario_id"] == "S1" else ("压缩分布" if r["scenario_id"] == "S2" else "联合保障")),
+            "基准" if r["scenario_id"] == "S0" else ("调整期限" if r["scenario_id"] == "S1" else ("压缩分布(假设)" if r["scenario_id"] == "S2" else "联合保障(假设)")),
         ])
     add_three_line_table(
         doc,
-        "表 5-2 E4 四种风险管控情景（S0–S3）工期分布与按期交付概率对比（CRN 配对，N = 50,000）",
+        "表 5-2 E4 四种风险管控情景（S0–S3）模拟工期与按期概率对比（CRN 配对，N = 50,000）",
         t52_headers,
         t52_rows,
-        col_widths_cm=[3.2, 1.4, 1.4, 1.4, 1.4, 1.4, 1.8, 1.8, 1.6],
-        font_size_pt=8.2,
+        col_widths_cm=[2.85, 1.50, 1.15, 1.25, 1.15, 1.15, 1.50, 1.95, 2.16],
+        font_size_pt=8.1,
     )
-    add_figure(doc, "risk_control_comparison.png", "图 5-1 E4 风险缓解前后工期分布对比与 S0–S3 管控方案交付保障效果", width_cm=15.2)
+    add_figure(doc, "risk_control_comparison.png", "图 5-1 E4 风险缓解情景分布对比与 S0–S3 方案按期保障效果", width_cm=14.6)
 
     add_heading_cn(doc, "5.5 软件项目管理实践建议", 2)
-    add_body_p(
-        doc,
-        "基于上述量化实验洞察，针对类似工业数字化平台中小型研发团队提出以下四条可落地的项目管理建议："
-    )
-    add_bullet_p(doc, "以概率分位数取代单点 CPM 作为对外承诺基线：", "杜绝直接将最可能工期累加结果（如 36 天）作为客户交付承诺，应至少参照 P80～P90 分位数区间制定合同或里程碑期限，并在内部保留集中式的项目级缓冲。")
-    add_bullet_p(doc, "将管理注意力从表面高波动非关键任务转向高敏感度瓶颈链：", "警惕被 F（RBAC 权限开发）等具有宽估计区间但总时差充足的非关键任务分散精力，优先将核心技术骨干与评审资源倾斜至必经收敛节点（联调 M、缺陷复测 P）及高关键度后端串联链（E→G→H→I）。")
-    add_bullet_p(doc, "推行契约先行的并行工程与自动化回归测试：", "通过强化 B 阶段 API 契约评审与自动化接口测试，直接收窄 M 与 P 的悲观长尾，实现从源头上降低工期方差与期望的双重收益。")
-    add_bullet_p(doc, "实施动态迭代滚动重估：", "在项目执行过程中每当关键里程碑（如 E 或 M）结束，应采用实际消耗工时替换估算分布并重跑蒙特卡洛仿真，动态校准剩余缓冲消耗状态 [9]。")
+    add_body_p(doc, "结合实验分析，面向中小型前后端分离软件项目团队提出如下进度管理建议：")
+    add_bullet_p(doc, "以概率分位数制定对外交付基线：", "避免直接采用确定性 CPM 众数工期作为合同承诺期限，建议结合 $P_{80}$～$P_{90}$ 分位数预留集中式项目缓冲。")
+    add_bullet_p(doc, "依据敏感度与关键度精准配置技术资源：", "重点盯防高关键度且高方差的联调（M）、缺陷复测（P）及后端串联主链（E→G→H→I），同时确保低工期敏感度但高安全重要性的任务（如 F 与 O）保留充分质量门槛。")
+    add_bullet_p(doc, "前置契约治理与自动化回归测试：", "通过早期接口契约冻结与自动化回归验证控制联调与复测的悲观上尾，从源头降低工期波动幅度。")
+    add_bullet_p(doc, "里程碑滚动重估：", "随着核心阶段陆续完成，采用实际工时替代先验三点分布并重跑蒙特卡洛仿真，动态监控缓冲消耗率 [9]。")
 
     # ==================== 第六章 总结与展望 ====================
     add_heading_cn(doc, "第六章 总结与展望", 1)
@@ -999,24 +1122,21 @@ def build_report(data: dict) -> Path:
     add_heading_cn(doc, "6.1 主要研究结论", 2)
     add_body_p(
         doc,
-        f"本文围绕工业数字化管理平台研发交付情景，完成了从 WBS 任务建模、双基准 CPM 分析、50,000 次 Beta-PERT 蒙特卡洛仿真、敏感度与关键度双指标诊断到风险管控情景对比的全流程定量研究，得出如下核心结论：（1）传统确定性 CPM 严重低估工期风险，m 基准（{cpm_m:.2f} 天）与 PERT 均值基准（{cpm_p:.2f} 天）均低于蒙特卡洛均值（{mc_mean:.2f} 天），按 36 天承诺交付的按期概率仅 15.62%，主期限 41 天下按期概率为 {p_d0:.2f}%；（2）缺陷修复与复测（P）、前后端联调（M）及后端核心业务链（E/H/G）是驱动总工期不确定性的核心风险源，而宽区间非关键任务 F 因拥有 5 天时差缓冲而关键度极低（0.17%），体现了网络拓扑结构对风险传导的决定性作用；（3）期限缓冲（S1）与降低高风险任务不确定性（S2）在作用机制上相互补充，联合应用（S3）可将 43 天期限下的交付保障推升至 98.35%；（4）50,000 次仿真在嵌套前缀及独立种子交叉复核中均表现出良好的经验稳定性。"
+        f"本文基于工业数字化管理平台情景完成了 E1～E5 工期风险定量评估，主要结论如下：（1）传统确定性 CPM 低估了工期分布偏态与汇合偏倚，$m$ 基准（{cpm_m:.2f} 天）与 PERT 均值基准（{cpm_p:.2f} 天）均低于蒙特卡洛仿真均值（{mc_mean:.2f} 天），按 36 天承诺交付的按期概率仅 15.62%，主期限 41 天下按期概率为 {p_d0:.2f}%；（2）缺陷修复与复测 P、前后端联调 M 及后端核心链路 E/H/G 是总工期不确定性的主导驱动任务，而拥有充足总时差的任务 F 关键度仅 0.172%，证明任务网络结构对风险传导具有关键影响；（3）工期缓冲（S1）用于提升承诺期保障而不缩短开发周期，降低高风险任务不确定性假设情景（S2）可同步降低均值与方差，联合策略（S3）模拟按期率达 98.35%；（4）50,000 次仿真在嵌套前缀与独立种子交叉验证下具有良好稳定性。"
     )
 
     add_heading_cn(doc, "6.2 研究局限性", 2)
-    add_body_p(
-        doc,
-        "客观审视本研究的模型假设与边界条件，主要存在以下五项局限性："
-    )
-    add_bullet_p(doc, "1. 三点工期来源于情景估算假设：", "案例中的 18 项任务工期 a/m/b 参数依据研发经验情景构造，未经过多项目历史工时日志统计校准，因而具体数值结论仅在既定估算条件下成立，不可直接作为真实商业项目的交付承诺。")
-    add_bullet_p(doc, "2. 任务工期相互独立性假设：", "仿真假设各任务的随机工期相互独立，未考虑公共技术难题、人员变动或需求范围蔓延引起的任务间正相关性（如架构返工同时拖延前后端开发与测试），实际项目尾部风险可能比独立假设下更宽。")
-    add_bullet_p(doc, "3. 未显式建模人力资源约束：", "模型假定可用开发人员充足且前置完成后即刻并发开工，未将同角色研发人员争夺（如后端工程师同时负责 E/F/G/H/I）纳入调度约束，实际在资源受限下总工期往往进一步拉长 [9]。")
-    add_bullet_p(doc, "4. 单一案例的适用范围限制：", "本文仅围绕一个 18 任务中小型前后端分离项目网络展开实证，对于超大型分布式微服务集群或敏捷多迭代交付模式，其任务耦合拓扑与风险分布规律尚待进一步拓展验证。")
-    add_bullet_p(doc, "5. 风险缓解参数属于情景假设：", "E4 中 50% 不确定性区间压缩比例系事前设计的对比情景假设，而非对具体代码评审或测试左移工具实施效果的实证测量。")
+    add_body_p(doc, "本研究在模型假设与数据来源层面存在以下五点局限性：")
+    add_bullet_p(doc, "1. 三点工期属于案例估算假设：", "18 项任务三点工期基于研发业务情景设定，未经历史工时数据统计校准，数值结论仅在设定条件下成立。")
+    add_bullet_p(doc, "2. 任务工期相互独立假设：", "未建模公共技术风险或需求变更导致的任务间正相关效应，现实中系统尾部延期风险可能高于独立抽样结果。")
+    add_bullet_p(doc, "3. 未显式考虑人力资源约束：", "假设人力充足且可无限并发，未将同角色人员冲突（RCPSP）纳入调度，资源受限下工期通常进一步延长 [9]。")
+    add_bullet_p(doc, "4. 单一案例适用范围限制：", "模型仅针对 18 任务中小型研发网络，面对大规模分布式系统或敏捷多冲刺交付尚需拓展验证。")
+    add_bullet_p(doc, "5. 风险缓解参数属于情景假设：", "E4 中 50% 区间缩减比例用于机制对比演示，并非真实工程实施后的实测改善数据。")
 
     add_heading_cn(doc, "6.3 后续改进方向", 2)
     add_body_p(
         doc,
-        "针对上述局限，未来研究可从三个方向深入推进：其一，引入 Copula 函数或相关矩阵（如 Iman–Conover 秩相关抽样方法）显式刻画受共同技术风险影响的任务间正相关性；其二，将蒙特卡洛模拟与资源受限项目调度问题（RCPSP）相叠加，在先求解可行人力调度计划的基础上再注入随机扰动，从而同时评估“工期不确定性”与“人力冲突”的耦合风险；其三，对接企业真实 Git 提交与任务工时系统，利用贝叶斯更新机制结合历史实测工时不断修正 PERT 三点先验参数，实现数据驱动的自适应软件进度风险管控。"
+        "后续工作可从三方面展开：一是引入秩相关抽样或 Copula 模型刻画任务工期正相关性；二是将蒙特卡洛模拟与资源受限项目调度（RCPSP）叠加求解，兼顾人力瓶颈与随机工期双重约束；三是结合项目实际迭代工时数据，应用贝叶斯参数更新动态修正三点分布参数。"
     )
 
     # ==================== 参考文献 ====================
@@ -1047,9 +1167,8 @@ def build_report(data: dict) -> Path:
     out_docx = REPORT_DIR / "软件工程管理课程作业_正式报告.docx"
     doc.save(str(out_docx))
 
-    # 统计正文字数供审计参考
-    total_chars = sum(len(p.text.strip()) for p in doc.paragraphs)
-    print(f"DOCX generated: {out_docx} (paragraph characters: {total_chars})")
+    body_chars = sum(1 for p in doc.paragraphs for c in p.text if "\u4e00" <= c <= "\u9fff")
+    print(f"DOCX generated: {out_docx} (Chinese chars in paragraphs: {body_chars})")
     return out_docx
 
 

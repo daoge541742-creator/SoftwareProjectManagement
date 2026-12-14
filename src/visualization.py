@@ -86,7 +86,7 @@ def draw_network(graph: nx.DiGraph, outdir: Path) -> None:
             for j, n in enumerate(layer)
         }
     )
-    fig, ax = plt.subplots(figsize=(18, 7.2))
+    fig, ax = plt.subplots(figsize=(14.8, 6.4))
     fig.patch.set_facecolor("white")
     ax.set_facecolor("white")
     groups = [
@@ -102,13 +102,13 @@ def draw_network(graph: nx.DiGraph, outdir: Path) -> None:
         ax=ax,
         arrows=True,
         arrowstyle="-|>",
-        arrowsize=17,
-        width=1.35,
+        arrowsize=16,
+        width=1.4,
         edge_color="#64748b",
-        node_size=3300,
+        node_size=3200,
         node_shape="s",
-        min_source_margin=31,
-        min_target_margin=31,
+        min_source_margin=28,
+        min_target_margin=28,
     )
     for name, ids, color in groups:
         nodes = [n for n in graph if n in ids]
@@ -118,10 +118,10 @@ def draw_network(graph: nx.DiGraph, outdir: Path) -> None:
                 pos,
                 nodelist=nodes,
                 node_shape="s",
-                node_size=3300,
+                node_size=3200,
                 node_color=color,
                 edgecolors="#64748b",
-                linewidths=0.8,
+                linewidths=0.9,
                 ax=ax,
                 label=name if font else ids,
             )
@@ -135,17 +135,17 @@ def draw_network(graph: nx.DiGraph, outdir: Path) -> None:
             n + "\n" + s if font else n,
             ha="center",
             va="center",
-            fontsize=10,
+            fontsize=11.0,
             color="#172554",
-            linespacing=1.1,
+            linespacing=1.15,
         )
     ax.set_title(
         "工业数字化管理平台｜WBS 任务依赖网络"
         if font
         else "Industrial platform | WBS precedence network",
-        fontsize=20,
+        fontsize=18,
         loc="left",
-        pad=25,
+        pad=24,
         fontweight="bold",
     )
     ax.text(
@@ -155,16 +155,16 @@ def draw_network(graph: nx.DiGraph, outdir: Path) -> None:
         if font
         else "Finish-to-start dependencies; not a time axis",
         transform=ax.transAxes,
-        fontsize=12,
+        fontsize=11.5,
         color="#475569",
     )
     ax.legend(
         loc="lower center",
-        bbox_to_anchor=(0.5, -0.08),
+        bbox_to_anchor=(0.5, -0.09),
         ncol=5,
         frameon=False,
-        fontsize=11,
-        markerscale=0.42,
+        fontsize=11.5,
+        markerscale=0.45,
     )
     if pos is POSITIONS:
         ax.set_xlim(-0.55, 10.55)
@@ -199,7 +199,7 @@ def draw_cpm_critical_path(
     non_crit_nodes = [n for n in graph if n not in crit_nodes]
     non_crit_edges = [e for e in graph.edges() if e not in crit_edges]
 
-    fig, ax = plt.subplots(figsize=(18.5, 7.8))
+    fig, ax = plt.subplots(figsize=(15.2, 6.8))
     fig.patch.set_facecolor("white")
     ax.set_facecolor("white")
 
@@ -211,13 +211,13 @@ def draw_cpm_critical_path(
         arrows=True,
         arrowstyle="-|>",
         arrowsize=15,
-        width=1.2,
+        width=1.25,
         edge_color="#94a3b8",
         style="dashed",
-        node_size=3600,
+        node_size=3450,
         node_shape="s",
-        min_source_margin=33,
-        min_target_margin=33,
+        min_source_margin=29,
+        min_target_margin=29,
     )
     nx.draw_networkx_edges(
         graph,
@@ -226,13 +226,13 @@ def draw_cpm_critical_path(
         ax=ax,
         arrows=True,
         arrowstyle="-|>",
-        arrowsize=19,
+        arrowsize=18,
         width=2.5,
         edge_color="#dc2626",
-        node_size=3600,
+        node_size=3450,
         node_shape="s",
-        min_source_margin=33,
-        min_target_margin=33,
+        min_source_margin=29,
+        min_target_margin=29,
     )
 
     nx.draw_networkx_nodes(
@@ -240,7 +240,7 @@ def draw_cpm_critical_path(
         pos,
         nodelist=non_crit_nodes,
         node_shape="s",
-        node_size=3600,
+        node_size=3450,
         node_color="#f1f5f9",
         edgecolors="#64748b",
         linewidths=1.0,
@@ -252,7 +252,7 @@ def draw_cpm_critical_path(
         pos,
         nodelist=list(crit_nodes),
         node_shape="s",
-        node_size=3600,
+        node_size=3450,
         node_color="#fee2e2",
         edgecolors="#dc2626",
         linewidths=2.0,
@@ -263,10 +263,10 @@ def draw_cpm_critical_path(
     tasks_m = cpm_m["tasks"]
     for n, (x, y) in pos.items():
         name = graph.nodes[n]["name"]
-        if len(name) > 5:
-            name = name[:5] + "\n" + name[5:]
+        if len(name) > 4:
+            name = name[:4] + "\n" + name[4:]
         tm = tasks_m[n]
-        tf_str = "0" if tm["TF"] == 0 else f"{tm['TF']:.1f}"
+        tf_str = "0" if tm["TF"] == 0 else f"{tm['TF']:.0f}"
         label = f"{n} (m={tm['duration']:.0f}d)\n{name}\nTF={tf_str}"
         ax.text(
             x,
@@ -274,7 +274,7 @@ def draw_cpm_critical_path(
             label,
             ha="center",
             va="center",
-            fontsize=8.5,
+            fontsize=9.6,
             color="#7f1d1d" if n in crit_nodes else "#1e293b",
             fontweight="bold" if n in crit_nodes else "normal",
             linespacing=1.1,
@@ -284,9 +284,9 @@ def draw_cpm_critical_path(
     cp_p_str = " ; ".join("→".join(p) for p in cpm_pert["critical_paths"])
     ax.set_title(
         "E1：传统 CPM 关键路径网络图（主基准：最可能工期 m）",
-        fontsize=18,
+        fontsize=17,
         loc="left",
-        pad=28,
+        pad=26,
         fontweight="bold",
         color="#0f172a",
     )
@@ -294,18 +294,18 @@ def draw_cpm_critical_path(
         0,
         1.01,
         f"m 基准总工期 = {cpm_m['total_duration']:.2f} 工作日（关键路径：{cp_m_str}）  |  "
-        f"PERT 期望基准总工期 = {cpm_pert['total_duration']:.2f} 工作日（关键路径：{cp_p_str}）",
+        f"PERT 期望基准 = {cpm_pert['total_duration']:.2f} 工作日（{cp_p_str}）",
         transform=ax.transAxes,
-        fontsize=11,
+        fontsize=10.4,
         color="#334155",
     )
     ax.legend(
         loc="lower center",
-        bbox_to_anchor=(0.5, -0.07),
+        bbox_to_anchor=(0.5, -0.08),
         ncol=2,
         frameon=False,
-        fontsize=11,
-        markerscale=0.42,
+        fontsize=11.5,
+        markerscale=0.45,
     )
     if pos is POSITIONS:
         ax.set_xlim(-0.6, 10.6)
@@ -474,7 +474,7 @@ def draw_sensitivity_and_criticality(
     df_s["pearson_plot"] = df_s["pearson_r"].fillna(0.0).abs()
     df_s = df_s.sort_values(by=["spearman_plot", "task_id"], ascending=[True, False])
 
-    fig, ax = plt.subplots(figsize=(10.5, 6.8))
+    fig, ax = plt.subplots(figsize=(9.8, 6.4))
     fig.patch.set_facecolor("white")
     y = np.arange(len(df_s))
     height = 0.38
@@ -488,9 +488,9 @@ def draw_sensitivity_and_criticality(
 
     labels = [f"{tid} {name}" for tid, name in zip(df_s["task_id"], df_s["task_name"])]
     ax.set_yticks(y)
-    ax.set_yticklabels(labels, fontsize=9.5)
+    ax.set_yticklabels(labels, fontsize=10.5)
     for yi, sv in zip(y, df_s["spearman_plot"]):
-        ax.text(sv + 0.008, yi + height / 2, f"{sv:.3f}", va="center", fontsize=8.3, color="#1e293b")
+        ax.text(sv + 0.008, yi + height / 2, f"{sv:.3f}", va="center", fontsize=9.2, color="#1e293b")
 
     ax.set_xlim(0, max(df_s["spearman_plot"].max(), df_s["pearson_plot"].max()) * 1.16)
     ax.set_title("E3：WBS 任务工期敏感度排名（Spearman |ρ| 与 Pearson |r|）", fontsize=13.5, fontweight="bold", pad=10)
@@ -502,7 +502,7 @@ def draw_sensitivity_and_criticality(
 
     # 图 6：关键度指数 CI
     df_c = sens_df.sort_values(by=["criticality_index", "task_id"], ascending=[True, False]).copy()
-    fig2, ax2 = plt.subplots(figsize=(10.5, 6.8))
+    fig2, ax2 = plt.subplots(figsize=(9.8, 6.4))
     fig2.patch.set_facecolor("white")
     y2 = np.arange(len(df_c))
     ci_vals = df_c["criticality_index"].to_numpy() * 100.0
@@ -513,12 +513,19 @@ def draw_sensitivity_and_criticality(
     ax2.barh(y2, ci_vals, height=0.62, color=ci_cols)
     labels_c = [f"{tid} {name}" for tid, name in zip(df_c["task_id"], df_c["task_name"])]
     ax2.set_yticks(y2)
-    ax2.set_yticklabels(labels_c, fontsize=9.5)
+    ax2.set_yticklabels(labels_c, fontsize=10.5)
     for yi, cv in zip(y2, ci_vals):
-        txt = f"{cv:.3f}%" if 99.9 < cv < 100.0 else f"{cv:.2f}%"
-        ax2.text(cv + 1.2, yi, txt, va="center", fontsize=8.5, color="#1e293b")
+        if cv == 0.0:
+            txt = "0.00%（真实为0）"
+        elif cv < 0.01:
+            txt = f"{cv:.3f}%"
+        elif 99.9 < cv < 100.0:
+            txt = f"{cv:.3f}%"
+        else:
+            txt = f"{cv:.2f}%"
+        ax2.text(cv + 1.2, yi, txt, va="center", fontsize=9.2, color="#1e293b")
 
-    ax2.set_xlim(0, 114)
+    ax2.set_xlim(0, 118)
     ax2.set_title("E3：任务关键度指数（Criticality Index, CI）分布", fontsize=13.5, fontweight="bold", pad=10)
     ax2.set_xlabel("在 50,000 次仿真中处于关键路径的频率（%）", fontsize=11)
     ax2.grid(True, axis="x", linestyle="--", alpha=0.35)
