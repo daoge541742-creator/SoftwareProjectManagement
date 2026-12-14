@@ -1,0 +1,80 @@
+{
+  "m_baseline": {
+    "total_duration": 36.0,
+    "critical_tasks": [
+      "A",
+      "B",
+      "C",
+      "D",
+      "E",
+      "G",
+      "H",
+      "I",
+      "M",
+      "N",
+      "P",
+      "R"
+    ],
+    "critical_paths": [
+      [
+        "A",
+        "B",
+        "C",
+        "E",
+        "G",
+        "H",
+        "I",
+        "M",
+        "N",
+        "P",
+        "R"
+      ],
+      [
+        "A",
+        "B",
+        "D",
+        "E",
+        "G",
+        "H",
+        "I",
+        "M",
+        "N",
+        "P",
+        "R"
+      ]
+    ]
+  },
+  "pert_baseline": {
+    "total_duration": 38.333333333333336,
+    "critical_tasks": [
+      "A",
+      "B",
+      "C",
+      "E",
+      "G",
+      "H",
+      "I",
+      "M",
+      "N",
+      "P",
+      "R"
+    ],
+    "critical_paths": [
+      [
+        "A",
+        "B",
+        "C",
+        "E",
+        "G",
+        "H",
+        "I",
+        "M",
+        "N",
+        "P",
+        "R"
+      ]
+    ]
+  },
+  "all_optimistic_duration": 19.0,
+  "all_pessimistic_duration": 67.0
+}

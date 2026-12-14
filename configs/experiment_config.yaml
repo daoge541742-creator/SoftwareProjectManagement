@@ -1,0 +1,35 @@
+{
+  "case": "工业数字化管理平台（教学情景）",
+  "time_unit": "工作日",
+  "seed": 20261214,
+  "simulation_count": 50000,
+  "beta_pert_lambda": 4,
+  "convergence_counts": [
+    1000,
+    5000,
+    10000,
+    50000
+  ],
+  "deadline_rule": "ceil(CPM_m) + offset",
+  "deadline_offsets": [
+    0,
+    3,
+    5,
+    10
+  ],
+  "primary_deadline_offset": 5,
+  "risk_scenario": {
+    "top_k_by_spearman": 3,
+    "selection_seed": 20261215,
+    "selection_n": 50000,
+    "uncertainty_scale": 0.5,
+    "rule": "a_new=m+scale*(a-m); b_new=m+scale*(b-m); m不变；独立筛选样本确定任务，正式基线和干预用同一组均匀随机数进行逆CDF配对"
+  },
+  "assumptions": [
+    "任务工期相互独立",
+    "资源不受限",
+    "任务非抢占",
+    "所有依赖为完成-开始，零滞后",
+    "无节假日映射，使用相对工作日"
+  ]
+}

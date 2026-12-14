@@ -1,0 +1,16 @@
+test_cycle (test_task_validation.TestTaskValidation.test_cycle) ... ok
+test_disconnected (test_task_validation.TestTaskValidation.test_disconnected) ... ok
+test_duplicate (test_task_validation.TestTaskValidation.test_duplicate) ... ok
+test_duplicate_predecessors (test_task_validation.TestTaskValidation.test_duplicate_predecessors) ... ok
+test_empty (test_task_validation.TestTaskValidation.test_empty) ... ok
+test_equal_duration_allowed (test_task_validation.TestTaskValidation.test_equal_duration_allowed) ... ok
+test_invalid_duration (test_task_validation.TestTaskValidation.test_invalid_duration) ... ok
+test_missing (test_task_validation.TestTaskValidation.test_missing) ... ok
+test_missing_field (test_task_validation.TestTaskValidation.test_missing_field) ... ok
+test_self (test_task_validation.TestTaskValidation.test_self) ... ok
+test_valid (test_task_validation.TestTaskValidation.test_valid) ... ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 0.009s
+
+OK

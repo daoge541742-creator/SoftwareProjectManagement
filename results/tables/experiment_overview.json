@@ -1,0 +1,165 @@
+{
+  "status": "PASS",
+  "e1": {
+    "m_baseline": {
+      "total_duration": 36.0,
+      "critical_tasks": [
+        "A",
+        "B",
+        "C",
+        "D",
+        "E",
+        "G",
+        "H",
+        "I",
+        "M",
+        "N",
+        "P",
+        "R"
+      ],
+      "critical_paths": [
+        [
+          "A",
+          "B",
+          "C",
+          "E",
+          "G",
+          "H",
+          "I",
+          "M",
+          "N",
+          "P",
+          "R"
+        ],
+        [
+          "A",
+          "B",
+          "D",
+          "E",
+          "G",
+          "H",
+          "I",
+          "M",
+          "N",
+          "P",
+          "R"
+        ]
+      ]
+    },
+    "pert_baseline": {
+      "total_duration": 38.333333333333336,
+      "critical_tasks": [
+        "A",
+        "B",
+        "C",
+        "E",
+        "G",
+        "H",
+        "I",
+        "M",
+        "N",
+        "P",
+        "R"
+      ],
+      "critical_paths": [
+        [
+          "A",
+          "B",
+          "C",
+          "E",
+          "G",
+          "H",
+          "I",
+          "M",
+          "N",
+          "P",
+          "R"
+        ]
+      ]
+    },
+    "all_optimistic_duration": 19.0,
+    "all_pessimistic_duration": 67.0
+  },
+  "e2": {
+    "n_sim": 50000,
+    "mean": 38.77652727304882,
+    "std": 2.742134817167929,
+    "min": 28.856703406371366,
+    "max": 50.91123833746959,
+    "P50": 38.716436060983085,
+    "P80": 41.1055347920963,
+    "P90": 42.361584211856425,
+    "P95": 43.375539046636554,
+    "primary_deadline": 41.0,
+    "primary_on_time_prob": 0.78906,
+    "primary_delay_prob": 0.21094000000000002,
+    "primary_wilson_95_low": 0.78546186135108,
+    "primary_wilson_95_high": 0.7926137255776713,
+    "seed": 20261214,
+    "beta_pert_lambda": 4.0,
+    "cpm_m_total": 36.0,
+    "cpm_pert_total": 38.333333333333336,
+    "mean_minus_cpm_m": 2.7765272730488206,
+    "mean_minus_cpm_pert": 0.44319393971548493
+  },
+  "e3_top5_spearman": [
+    {
+      "task_id": "P",
+      "task_name": "缺陷修复与复测",
+      "spearman_rho": 0.44399557623235025,
+      "pearson_r": 0.4591757631165166,
+      "criticality_index": 1.0
+    },
+    {
+      "task_id": "M",
+      "task_name": "前后端联调",
+      "spearman_rho": 0.3897729032549812,
+      "pearson_r": 0.40044981501409077,
+      "criticality_index": 1.0
+    },
+    {
+      "task_id": "E",
+      "task_name": "登录认证开发",
+      "spearman_rho": 0.3344876617257311,
+      "pearson_r": 0.34354762960891827,
+      "criticality_index": 0.99996
+    },
+    {
+      "task_id": "H",
+      "task_name": "任务管理开发",
+      "spearman_rho": 0.3303437357784415,
+      "pearson_r": 0.3397388810176771,
+      "criticality_index": 0.99824
+    },
+    {
+      "task_id": "G",
+      "task_name": "项目管理开发",
+      "spearman_rho": 0.3289689525427876,
+      "pearson_r": 0.3369780149525106,
+      "criticality_index": 0.99824
+    }
+  ],
+  "e4": {
+    "selection_seed": 20261215,
+    "selection_n": 50000,
+    "selected_task_ids": [
+      "P",
+      "M",
+      "G"
+    ],
+    "formal_e3_top3_by_spearman": [
+      "P",
+      "M",
+      "E"
+    ],
+    "D0": 41.0,
+    "D_buffer_S1": 43.0,
+    "D_buffer_S2_P90_ceil": 42.0,
+    "paired_diff_S2_minus_S0_mean": -0.502567281304101,
+    "paired_diff_S2_minus_S0_se": 0.00428510225472112,
+    "paired_diff_S2_minus_S0_95_ci": [
+      -0.5109659273934257,
+      -0.4941686352147762
+    ]
+  }
+}

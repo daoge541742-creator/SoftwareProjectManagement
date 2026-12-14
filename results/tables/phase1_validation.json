@@ -1,0 +1,74 @@
+{
+  "status": "PASS",
+  "tasks": 18,
+  "edges": 23,
+  "start": [
+    "A"
+  ],
+  "finish": [
+    "R"
+  ],
+  "topological_order": [
+    "A",
+    "B",
+    "C",
+    "D",
+    "E",
+    "F",
+    "G",
+    "H",
+    "I",
+    "J",
+    "K",
+    "L",
+    "M",
+    "N",
+    "O",
+    "P",
+    "Q",
+    "R"
+  ],
+  "parallel_ready_groups": [
+    [
+      "A"
+    ],
+    [
+      "B"
+    ],
+    [
+      "C",
+      "D"
+    ],
+    [
+      "E",
+      "J"
+    ],
+    [
+      "F",
+      "G",
+      "K",
+      "L"
+    ],
+    [
+      "H"
+    ],
+    [
+      "I"
+    ],
+    [
+      "M"
+    ],
+    [
+      "N",
+      "O",
+      "Q"
+    ],
+    [
+      "P"
+    ],
+    [
+      "R"
+    ]
+  ],
+  "formal_simulation_run": true
+}

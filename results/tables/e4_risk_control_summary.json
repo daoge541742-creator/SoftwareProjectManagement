@@ -1,0 +1,23 @@
+{
+  "selection_seed": 20261215,
+  "selection_n": 50000,
+  "selected_task_ids": [
+    "P",
+    "M",
+    "G"
+  ],
+  "formal_e3_top3_by_spearman": [
+    "P",
+    "M",
+    "E"
+  ],
+  "D0": 41.0,
+  "D_buffer_S1": 43.0,
+  "D_buffer_S2_P90_ceil": 42.0,
+  "paired_diff_S2_minus_S0_mean": -0.502567281304101,
+  "paired_diff_S2_minus_S0_se": 0.00428510225472112,
+  "paired_diff_S2_minus_S0_95_ci": [
+    -0.5109659273934257,
+    -0.4941686352147762
+  ]
+}
